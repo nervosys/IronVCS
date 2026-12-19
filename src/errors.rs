@@ -941,6 +941,19 @@ impl LitError {
                 ]
             }
             LitError::General(msg) | LitError::InvalidInput(msg)
+                if msg.contains(crate::commands::args::WRONG_TYPE_MARKER)
+                    && msg.starts_with(crate::commands::args::HTTP_LABEL_PREFIX) =>
+            {
+                vec![
+                    "Send JSON types in the request body, not strings that look like them: \
+                     `true`, not `\"true\"`; `2`, not `\"2\"`",
+                    "error.details.names holds the field at fault; the request was refused \
+                     rather than run with a default, which would have reported success for \
+                     a different operation",
+                    "`GET /api/v1` lists the endpoints and the fields each one takes",
+                ]
+            }
+            LitError::General(msg) | LitError::InvalidInput(msg)
                 if msg.contains(crate::commands::args::WRONG_TYPE_MARKER) =>
             {
                 vec![
@@ -1356,6 +1369,16 @@ impl LitError {
                 ]
             }
             LitError::General(msg) | LitError::InvalidInput(msg)
+                if msg.contains(crate::commands::args::MISSING_MARKER)
+                    && msg.starts_with(crate::commands::args::HTTP_LABEL_PREFIX) =>
+            {
+                vec![
+                    "A required field was missing from the request body; error.details.names \
+                     holds which one",
+                    "`GET /api/v1` lists the endpoints and the fields each one takes",
+                ]
+            }
+            LitError::General(msg) | LitError::InvalidInput(msg)
                 if msg.contains(crate::commands::args::MISSING_MARKER) =>
             {
                 vec![
@@ -1611,7 +1634,7 @@ impl LitError {
                 if msg.contains("A query parameter that is not understood is refused") =>
             {
                 vec![
-                    "A GET parameter was sent with a value the route could not read; the message names it and what it accepts",
+                    "A GET parameter was sent with a value the route could not read; error.details.names holds which one",
                     "Booleans accept true/false, 1/0, yes/no and on/off; an absent boolean is false",
                     "It is refused rather than replaced by a default, because a default answers a different question and would be reported as success",
                     "`GET /api/v1` lists the endpoints and their parameters",

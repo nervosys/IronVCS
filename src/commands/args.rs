@@ -31,6 +31,9 @@ pub(crate) const MISSING_MARKER: &str = "is required and was not sent";
 /// The label prefix of a batch refusal, e.g. `batch commit: ...`.
 pub(crate) const BATCH_LABEL_PREFIX: &str = "batch ";
 
+/// The label prefix of an HTTP body refusal, e.g. `HTTP POST /api/v1/commit: ...`.
+pub(crate) const HTTP_LABEL_PREFIX: &str = "HTTP ";
+
 /// Describe a JSON value by type, for an error message an agent can act on.
 ///
 /// The type and never the value: the value is caller data that may be a
@@ -141,6 +144,18 @@ pub(crate) fn required_string_list(
     }
 }
 
+/// Read an optional array of strings strictly. Absent or null means empty.
+pub(crate) fn optional_string_list(
+    args: &Value,
+    label: &str,
+    name: &str,
+) -> Result<Vec<String>, LitError> {
+    match args.get(name) {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(_) => required_string_list(args, label, name, false),
+    }
+}
+
 /// Read a non-negative count strictly, falling back only when absent.
 pub(crate) fn count(
     args: &Value,
@@ -235,6 +250,16 @@ mod tests {
             );
             assert!(advice.contains("batch --dry-run"), "{err:?}: {advice}");
         }
+        for err in refusals("HTTP POST /api/v1/commit") {
+            let advice = err.suggestions();
+            assert!(!advice.is_empty(), "{err:?}");
+            let advice = advice.join(" ");
+            assert!(
+                !advice.contains("tools/list") && !advice.contains("batch --dry-run"),
+                "an HTTP caller was given another surface's advice: {advice}"
+            );
+            assert!(advice.contains("GET /api/v1"), "{err:?}: {advice}");
+        }
     }
 
     #[test]
@@ -245,6 +270,10 @@ mod tests {
         assert_eq!(required_text(&json!({"a": "x"}), "l", "a").unwrap(), "x");
         assert_eq!(count(&json!({}), "l", "c", 10).unwrap(), 10);
         assert_eq!(count(&json!({"c": 3}), "l", "c", 10).unwrap(), 3);
+        assert!(optional_string_list(&json!({}), "l", "p")
+            .unwrap()
+            .is_empty());
+        assert!(optional_string_list(&json!({"p": "a"}), "l", "p").is_err());
         assert_eq!(
             required_string_list(&json!({"p": []}), "l", "p", false).unwrap(),
             Vec::<String>::new()

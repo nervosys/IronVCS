@@ -973,13 +973,7 @@ fn call_tool(
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
         "ironvcs_add" => {
-            let files: Vec<String> = args
-                .get("files")
-                .and_then(|v| serde_json::from_value(v.clone()).ok())
-                .unwrap_or_default();
-            if files.is_empty() {
-                return Err("Missing 'files' array".into());
-            }
+            let files = crate::commands::args::required_string_list(args, tool, "files", true)?;
             let resp = commands::add::execute(files)?;
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }

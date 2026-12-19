@@ -16,6 +16,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the argument only in the message, which is sanitized away. Batch refusals no
   longer advise running `tools/list`, which only MCP has. The error no longer
   echoes the caller's value, only its JSON type.
+- The HTTP API no longer reads a wrongly typed JSON body field as its default.
+  `POST /api/v1/branch` with `{"name":"x","delete":"true"}` used to *create*
+  `x` and return 200. A malformed `wants` in `POST /api/v1/transport/negotiate`
+  used to become an empty list and return 200 with nothing needed. Both are
+  now 400 `INVALID_INPUT` naming the field, as are wrongly typed fields on
+  `add`, `commit`, `snapshot`, `checkout`, `merge`, object upload and ref
+  update. `GET /api/v1` now lists the body fields of each `POST` route.
 
 ## [4.3.0] - 2026-12-18
 

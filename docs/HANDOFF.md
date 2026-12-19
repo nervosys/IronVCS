@@ -2033,10 +2033,18 @@ message starts with the caller's label (`ironvcs_tag`, `batch commit`), and
 the arms in `suggestions()` check `BATCH_LABEL_PREFIX` before giving
 MCP-only advice. `mcp_serve.rs` and `batch.rs` keep thin wrappers for their
 own call shapes. `mcp_serve::optional_index` had the same value-echo and code,
-and is fixed too. **Still open:** `serve.rs` parses the same fields raw. It is
-the HTTP surface, so it needs a third label and arm set, not the MCP advice.
-The test that pins the surface split is
+and is fixed too. The test that pins the surface split is
 `args::tests::advice_matches_the_surface_that_refused`.
+
+`serve.rs` got the same treatment the same day, with the `HTTP <METHOD>
+<route>` label and its own arms pointing at `GET /api/v1`. It needed it more
+than the other two did. Its JSON body fields were read with
+`as_bool().unwrap_or(false)` and `from_value(..).ok().unwrap_or_default()`, so
+`POST /api/v1/branch {"name":"x","delete":"true"}` created `x` and returned
+200, and a malformed `wants` on `negotiate` returned 200 with nothing needed.
+`serve::tests::a_wrongly_typed_body_field_is_refused_not_defaulted` covers
+both. Before this, `GET /api/v1` listed POST routes without their fields,
+so the new advice would have pointed at nothing. It lists them now.
 
 ### The `else` arm is where a fail-open default hides
 
