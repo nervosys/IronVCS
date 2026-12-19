@@ -412,6 +412,81 @@ pub struct RemoteRef {
     pub hash: String,
 }
 
+// Reading what a remote sent, before anything local acts on it.
+//
+// The HTTPS, SSH and lit:// clients each parsed these responses with their own
+// copy of the same code, and all three took every object ID the server named
+// as given. `"needed"` entries that were not strings were dropped without a
+// word, so a clone went ahead short of objects it had been told it needed; and
+// an ID shorter than four characters panicked inside the object store's
+// sharding. A server is not trusted to be well formed -- it may be old, broken
+// or hostile -- so the IDs it names are checked here, once, for all three.
+
+/// An object ID the remote sent as `field`, refused unless it is one.
+fn remote_id<'a>(
+    value: Option<&'a serde_json::Value>,
+    field: &str,
+    remote: &str,
+) -> Result<&'a str, String> {
+    match value.and_then(|v| v.as_str()) {
+        Some(id) if ObjectHash::is_valid_hex(id) => Ok(id),
+        Some(_) => Err(format!(
+            "The {remote} remote sent a `{field}` that is not an object ID"
+        )),
+        None => Err(format!("The {remote} remote sent no `{field}`")),
+    }
+}
+
+/// The `refs` list of a `GET /api/v1/transport/refs` response.
+pub(crate) fn parse_remote_refs(
+    body: &serde_json::Value,
+    remote: &str,
+) -> Result<Vec<RemoteRef>, String> {
+    let refs = body
+        .get("refs")
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| format!("The {remote} remote sent no `refs` list"))?;
+    refs.iter()
+        .map(|r| {
+            // Absent from servers older than tags-over-the-wire, which only
+            // ever listed branches.
+            let kind = r.get("kind").and_then(|v| v.as_str()).unwrap_or("heads");
+            let name = r
+                .get("name")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| format!("The {remote} remote sent a ref with no `name`"))?;
+            Ok(RemoteRef {
+                kind: kind.to_string(),
+                name: name.to_string(),
+                hash: remote_id(r.get("hash"), "hash", remote)?.to_string(),
+            })
+        })
+        .collect()
+}
+
+/// The `hash` of a `GET /api/v1/transport/refs/heads/:branch` response.
+pub(crate) fn parse_remote_ref_hash(
+    body: &serde_json::Value,
+    remote: &str,
+) -> Result<String, String> {
+    remote_id(body.get("hash"), "hash", remote).map(str::to_string)
+}
+
+/// The `needed` list of a `POST /api/v1/transport/negotiate` response.
+pub(crate) fn parse_needed(
+    body: &serde_json::Value,
+    remote: &str,
+) -> Result<Vec<ObjectHash>, String> {
+    let needed = body
+        .get("needed")
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| format!("The {remote} remote sent no `needed` list"))?;
+    needed
+        .iter()
+        .map(|v| remote_id(Some(v), "needed", remote).map(|id| ObjectHash::from_hex(id.into())))
+        .collect()
+}
+
 /// A remote repository that can be accessed via filesystem, HTTP, SSH, or lit://
 pub enum RemoteRepo {
     File {
@@ -865,5 +940,52 @@ mod absence_wording_tests {
         ] {
             assert!(!ref_error_means_absent(err), "{}", err);
         }
+    }
+}
+
+#[cfg(test)]
+mod remote_response_tests {
+    use super::{parse_needed, parse_remote_ref_hash, parse_remote_refs};
+    use serde_json::json;
+
+    #[test]
+    fn every_object_id_a_remote_names_is_checked() {
+        let id = "a".repeat(128);
+        let needed = parse_needed(&json!({"needed": [id, "b".repeat(192)]}), "HTTP").unwrap();
+        assert_eq!(needed.len(), 2);
+        let refs = parse_remote_refs(
+            &json!({"refs": [{"kind": "tags", "name": "v1", "hash": id}]}),
+            "SSH",
+        )
+        .unwrap();
+        assert_eq!(
+            (refs[0].kind.as_str(), refs[0].hash.as_str()),
+            ("tags", id.as_str())
+        );
+        assert_eq!(
+            parse_remote_ref_hash(&json!({"hash": id}), "lit://").unwrap(),
+            id
+        );
+
+        // A non-string entry was dropped and the clone went ahead without it;
+        // `"ab"` panicked in the object store.
+        for bad in [
+            json!([id, 7]),
+            json!(["ab"]),
+            json!(["../../x"]),
+            json!("abc"),
+        ] {
+            let err = parse_needed(&json!({"needed": bad}), "HTTP").unwrap_err();
+            assert!(err.contains("HTTP remote"), "{err}");
+        }
+        for bad in [json!("ab"), json!(null), json!(5)] {
+            assert!(parse_remote_ref_hash(&json!({"hash": bad}), "SSH").is_err());
+            assert!(
+                parse_remote_refs(&json!({"refs": [{"name": "main", "hash": bad}]}), "SSH")
+                    .is_err()
+            );
+        }
+        assert!(parse_remote_refs(&json!({"refs": [{"hash": id}]}), "SSH").is_err());
+        assert!(parse_remote_refs(&json!({}), "SSH").is_err());
     }
 }

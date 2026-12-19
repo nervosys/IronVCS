@@ -96,29 +96,7 @@ pub fn list_refs_http(
     let resp = check_response(request("GET", &url, token)?.call())?;
     let json = read_json(resp)?;
 
-    let refs = json
-        .get("refs")
-        .and_then(|v| v.as_array())
-        .ok_or("Invalid refs response")?;
-
-    let mut result = Vec::new();
-    for r in refs {
-        let kind = r.get("kind").and_then(|v| v.as_str()).unwrap_or("heads");
-        let name = r
-            .get("name")
-            .and_then(|v| v.as_str())
-            .ok_or("Missing ref name")?;
-        let hash = r
-            .get("hash")
-            .and_then(|v| v.as_str())
-            .ok_or("Missing ref hash")?;
-        result.push(RemoteRef {
-            kind: kind.to_string(),
-            name: name.to_string(),
-            hash: hash.to_string(),
-        });
-    }
-    Ok(result)
+    crate::network::transport::parse_remote_refs(&json, "HTTP")
 }
 
 /// Read a branch ref from a remote server
@@ -126,10 +104,7 @@ pub fn read_ref_http(base_url: &str, branch: &str, token: Option<&str>) -> Resul
     let url = format!("{}/api/v1/transport/refs/heads/{}", base_url, branch);
     let resp = check_response(request("GET", &url, token)?.call())?;
     let json = read_json(resp)?;
-    json.get("hash")
-        .and_then(|v| v.as_str())
-        .map(|s| s.to_string())
-        .ok_or("Missing hash in response".to_string())
+    crate::network::transport::parse_remote_ref_hash(&json, "HTTP")
 }
 
 /// Read HEAD from a remote server
@@ -183,16 +158,7 @@ pub fn negotiate_http_with_depth(
     let resp = check_response(request("POST", &url, token)?.send_json(body))?;
     let json = read_json(resp)?;
 
-    let needed = json
-        .get("needed")
-        .and_then(|v| v.as_array())
-        .ok_or("Invalid negotiate response")?;
-
-    Ok(needed
-        .iter()
-        .filter_map(|v| v.as_str())
-        .map(|s| ObjectHash::from_hex(s.to_string()))
-        .collect())
+    crate::network::transport::parse_needed(&json, "HTTP")
 }
 
 /// Download objects from a remote server into a local store

@@ -178,29 +178,7 @@ pub fn list_refs_lit(conn: &mut LitConnection, kind: &str) -> Result<Vec<RemoteR
     let (status, body) = conn.request("GET", &path, "")?;
     check_status(status, &body)?;
 
-    let refs = body
-        .get("refs")
-        .and_then(|v| v.as_array())
-        .ok_or("Invalid refs response from lit://")?;
-
-    let mut result = Vec::new();
-    for r in refs {
-        let kind = r.get("kind").and_then(|v| v.as_str()).unwrap_or("heads");
-        let name = r
-            .get("name")
-            .and_then(|v| v.as_str())
-            .ok_or("Missing ref name")?;
-        let hash = r
-            .get("hash")
-            .and_then(|v| v.as_str())
-            .ok_or("Missing ref hash")?;
-        result.push(RemoteRef {
-            kind: kind.to_string(),
-            name: name.to_string(),
-            hash: hash.to_string(),
-        });
-    }
-    Ok(result)
+    crate::network::transport::parse_remote_refs(&body, "lit://")
 }
 
 /// Read a branch ref from a remote server via lit:// connection
@@ -208,10 +186,7 @@ pub fn read_ref_lit(conn: &mut LitConnection, branch: &str) -> Result<String, St
     let path = format!("/api/v1/transport/refs/heads/{}", branch);
     let (status, body) = conn.request("GET", &path, "")?;
     check_status(status, &body)?;
-    body.get("hash")
-        .and_then(|v| v.as_str())
-        .map(|s| s.to_string())
-        .ok_or("Missing hash in lit:// response".to_string())
+    crate::network::transport::parse_remote_ref_hash(&body, "lit://")
 }
 
 /// Read HEAD from a remote server via lit:// connection
@@ -261,16 +236,7 @@ pub fn negotiate_lit_with_depth(
     let (status, resp) = conn.request("POST", "/api/v1/transport/negotiate", &body)?;
     check_status(status, &resp)?;
 
-    let needed = resp
-        .get("needed")
-        .and_then(|v| v.as_array())
-        .ok_or("Invalid negotiate response from lit://")?;
-
-    Ok(needed
-        .iter()
-        .filter_map(|v| v.as_str())
-        .map(|s| ObjectHash::from_hex(s.to_string()))
-        .collect())
+    crate::network::transport::parse_needed(&resp, "lit://")
 }
 
 /// Download objects from a remote server via lit:// connection

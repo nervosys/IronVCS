@@ -748,6 +748,25 @@ pub(crate) fn route_request(
             let hash = args::required_text(&payload, &label, "hash")?;
             let force = args::flag(&payload, &label, "force")?;
 
+            // The new tip has to be a commit this server holds. Nothing
+            // checked, so `{"hash":"garbage"}` was written into the branch
+            // with a 200 -- without `force` too, whenever the branch was new --
+            // and every later read of it failed. Clients upload objects before
+            // they move a ref, so the commit is always here by now.
+            if !ObjectHash::is_valid_hex(hash) {
+                return Err(invalid_field("hash", "Invalid object hash"));
+            }
+            let tip = ObjectHash::from_hex(hash.to_string());
+            if !ObjectStore::new(repo_root).exists(&tip) {
+                return Err(invalid_field(
+                    "hash",
+                    "The new tip is not an object on this server; upload it before moving the ref",
+                ));
+            }
+            if !matches!(ObjectStore::new(repo_root).read(&tip)?, Object::Commit(_)) {
+                return Err(invalid_field("hash", "The new tip is not a commit"));
+            }
+
             // Fast-forward check unless force.
             //
             // This was `if let Ok(current) = read_ref(...)` with no else, so a
@@ -830,6 +849,13 @@ pub(crate) fn route_request(
             let label = body_label("POST", path);
             let wants = args::required_string_list(&payload, &label, "wants", false)?;
             let haves = args::optional_string_list(&payload, &label, "haves")?;
+            // A `wants` entry shorter than four characters panicked in the
+            // object store's sharding and killed the serving thread.
+            for (field, ids) in [("wants", &wants), ("haves", &haves)] {
+                if !ids.iter().all(|id| ObjectHash::is_valid_hex(id)) {
+                    return Err(invalid_field(field, "Invalid object hash"));
+                }
+            }
             let depth: Option<usize> = match payload.get("depth") {
                 None | Some(serde_json::Value::Null) => None,
                 Some(v) => match v.as_u64() {
@@ -1181,6 +1207,58 @@ mod tests {
                 status_of(Method::Post, route, body, root),
                 400,
                 "{route} {body}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_object_id_in_a_body_is_checked_before_it_is_used() {
+        let temp = repo();
+        let root = temp.path();
+        let store = ObjectStore::new(root);
+        let blob = store
+            .write(&Object::Blob(crate::core::Blob::new(b"x".to_vec())))
+            .unwrap();
+        let absent = "c".repeat(128);
+
+        // Each was a 200 that wrote the string into the branch, `force` or
+        // not, because the branch was new.
+        for (hash, force) in [
+            ("garbage", true),
+            ("ab", false),
+            (absent.as_str(), true),
+            (blob.as_str(), true),
+        ] {
+            let body = serde_json::json!({"hash": hash, "force": force}).to_string();
+            let (status, body) = match route_request(
+                Method::Put,
+                "/api/v1/transport/refs/heads/pushed",
+                &body,
+                root,
+            ) {
+                Ok(ok) => ok,
+                Err(e) => error_response(&e),
+            };
+            assert_eq!(status, 400, "{hash}: {body}");
+            let parsed: serde_json::Value = serde_json::from_str(&body).unwrap();
+            assert_eq!(parsed["error"]["details"]["names"][0], "hash", "{body}");
+            assert!(
+                crate::core::refs::read_ref(root, "heads/pushed").is_err(),
+                "{hash} was written into the branch"
+            );
+        }
+
+        // `"ab"` panicked in the object store's sharding and took the serving
+        // thread with it; `../` resolved outside the store.
+        for body in [
+            r#"{"wants":["ab"],"haves":[]}"#,
+            r#"{"wants":["../../../x"],"haves":[]}"#,
+            r#"{"wants":[],"haves":["ab"]}"#,
+        ] {
+            assert_eq!(
+                status_of(Method::Post, "/api/v1/transport/negotiate", body, root),
+                400,
+                "{body}"
             );
         }
     }

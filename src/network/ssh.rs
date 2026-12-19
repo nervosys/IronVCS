@@ -315,29 +315,7 @@ pub fn list_refs_ssh(pipe: &mut SshPipe, kind: &str) -> Result<Vec<RemoteRef>, S
     let (status, body) = pipe.request("GET", &path, "")?;
     check_status(status, &body)?;
 
-    let refs = body
-        .get("refs")
-        .and_then(|v| v.as_array())
-        .ok_or("Invalid refs response from SSH")?;
-
-    let mut result = Vec::new();
-    for r in refs {
-        let kind = r.get("kind").and_then(|v| v.as_str()).unwrap_or("heads");
-        let name = r
-            .get("name")
-            .and_then(|v| v.as_str())
-            .ok_or("Missing ref name")?;
-        let hash = r
-            .get("hash")
-            .and_then(|v| v.as_str())
-            .ok_or("Missing ref hash")?;
-        result.push(RemoteRef {
-            kind: kind.to_string(),
-            name: name.to_string(),
-            hash: hash.to_string(),
-        });
-    }
-    Ok(result)
+    crate::network::transport::parse_remote_refs(&body, "SSH")
 }
 
 /// Read a branch ref from a remote server via SSH pipe
@@ -345,10 +323,7 @@ pub fn read_ref_ssh(pipe: &mut SshPipe, branch: &str) -> Result<String, String> 
     let path = format!("/api/v1/transport/refs/heads/{}", branch);
     let (status, body) = pipe.request("GET", &path, "")?;
     check_status(status, &body)?;
-    body.get("hash")
-        .and_then(|v| v.as_str())
-        .map(|s| s.to_string())
-        .ok_or("Missing hash in SSH response".to_string())
+    crate::network::transport::parse_remote_ref_hash(&body, "SSH")
 }
 
 /// Read HEAD from a remote server via SSH pipe
@@ -398,16 +373,7 @@ pub fn negotiate_ssh_with_depth(
     let (status, resp) = pipe.request("POST", "/api/v1/transport/negotiate", &body)?;
     check_status(status, &resp)?;
 
-    let needed = resp
-        .get("needed")
-        .and_then(|v| v.as_array())
-        .ok_or("Invalid negotiate response from SSH")?;
-
-    Ok(needed
-        .iter()
-        .filter_map(|v| v.as_str())
-        .map(|s| ObjectHash::from_hex(s.to_string()))
-        .collect())
+    crate::network::transport::parse_needed(&resp, "SSH")
 }
 
 /// Download objects from a remote server via SSH pipe

@@ -73,10 +73,21 @@ impl ObjectStore {
 
     /// Get the path for an object by its hash
     /// Uses first 4 chars for directory sharding (65,536 shards for better distribution)
-    fn object_path(&self, hash: &ObjectHash) -> PathBuf {
+    ///
+    /// `None` for anything that is not an object ID. This was an unconditional
+    /// `split_at(4)`, and `ObjectHash::from_hex` validates nothing, so an ID
+    /// that arrived over the wire decided the path: shorter than four bytes it
+    /// panicked (a request naming `"ab"` in negotiate's `wants` killed the
+    /// serving thread), and with `../` in it the lookup left `objects/`
+    /// altogether. Every ID this store computes passes the check, so only an
+    /// ID someone else supplied can fail it -- and such an object is absent.
+    fn object_path(&self, hash: &ObjectHash) -> Option<PathBuf> {
         let hash_str = hash.as_str();
+        if !ObjectHash::is_valid_hex(hash_str) {
+            return None;
+        }
         let (dir, file) = hash_str.split_at(4);
-        self.objects_dir.join(dir).join(file)
+        Some(self.objects_dir.join(dir).join(file))
     }
 
     /// Write an object to storage
@@ -104,7 +115,11 @@ impl ObjectStore {
                 actual
             }
         };
-        let path = self.object_path(&hash);
+        // Unreachable in practice: `hash` was computed here, or matched one
+        // that was.
+        let path = self
+            .object_path(&hash)
+            .ok_or("Computed object ID is not in the object ID format")?;
 
         // Create parent directory
         if let Some(parent) = path.parent() {
@@ -137,13 +152,12 @@ impl ObjectStore {
 
     /// Read an object from storage
     pub fn read(&self, hash: &ObjectHash) -> Result<Object, String> {
-        let path = self.object_path(hash);
-
-        if !path.exists() {
+        let Some(path) = self.object_path(hash).filter(|p| p.exists()) else {
             // Not loose: it may have been packed by `lit gc`, which removes the
-            // loose copy once the pack is written.
+            // loose copy once the pack is written. An ID that is not one at all
+            // is in no pack either, and is reported as not found there.
             return self.read_packed(hash);
-        }
+        };
 
         // Read encrypted/compressed data
         let encrypted_data =
@@ -170,7 +184,7 @@ impl ObjectStore {
 
     /// Check if an object exists
     pub fn exists(&self, hash: &ObjectHash) -> bool {
-        self.object_path(hash).exists()
+        self.object_path(hash).is_some_and(|p| p.exists())
             || crate::storage::pack::load_all(&self.packs_dir).contains_key(hash.as_str())
     }
 
@@ -258,6 +272,21 @@ mod tests {
     use super::*;
     use crate::core::Blob;
     use tempfile::TempDir;
+
+    #[test]
+    fn an_id_that_is_not_one_is_absent_rather_than_a_panic_or_a_path() {
+        let tmp = TempDir::new().unwrap();
+        let store = ObjectStore::new(tmp.path());
+        // `"../../../planted"` shards to `objects/../.` + `./../planted`, which
+        // is `<repo>/planted`: before the check, `exists` answered for a file
+        // outside the object store.
+        fs::write(tmp.path().join("planted"), b"not an object").unwrap();
+        for id in ["", "ab", "\u{e9}cd", "../../../planted", &"g".repeat(128)] {
+            let hash = ObjectHash::from_hex(id.to_string());
+            assert!(!store.exists(&hash), "{id:?}");
+            assert!(store.read(&hash).is_err(), "{id:?}");
+        }
+    }
 
     #[test]
     fn transfer_preserves_both_id_formats_and_rejects_mismatched_data() {

@@ -2046,6 +2046,24 @@ than the other two did. Its JSON body fields were read with
 both. Before this, `GET /api/v1` listed POST routes without their fields,
 so the new advice would have pointed at nothing. It lists them now.
 
+One layer down, on 2026-12-19, again not struck: making a field the right *type*
+says nothing about its *value*, and the values that mattered were object IDs.
+`ObjectHash::from_hex` validates nothing, and its doc says so. So `PUT
+/api/v1/transport/refs/heads/:branch {"hash":"garbage"}` wrote `garbage` into
+the branch with a 200 (with or without `force`, whenever the branch was new),
+and a `wants` entry of `"ab"` reached `ObjectStore::object_path`, whose
+`split_at(4)` panicked and killed the serving thread. The three transport
+clients had the same gap from the other side. Each had its own copy of the
+response parsing, and all three took the server's IDs as given and dropped
+non-string `needed` entries without a word. The fix is in three places:
+`object_path` now returns `None` for a malformed ID, so the store cannot panic
+or leave `objects/`; the server checks the IDs in bodies, and a ref update
+must name a commit it holds; and the clients share
+`transport::parse_remote_refs`, `parse_remote_ref_hash` and `parse_needed`.
+Tests: `serve::tests::an_object_id_in_a_body_is_checked_before_it_is_used`,
+`transport::remote_response_tests`, and
+`storage::objects::tests::an_id_that_is_not_one_is_absent_rather_than_a_panic_or_a_path`.
+
 ### The `else` arm is where a fail-open default hides
 
 `detect_transport` had four branches and an `else`. The four tested for a

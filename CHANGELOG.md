@@ -23,6 +23,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   now 400 `INVALID_INPUT` naming the field, as are wrongly typed fields on
   `add`, `commit`, `snapshot`, `checkout`, `merge`, object upload and ref
   update. `GET /api/v1` now lists the body fields of each `POST` route.
+- Object IDs that cross the wire are now checked before they are used.
+  `PUT /api/v1/transport/refs/heads/:branch` wrote any string into the branch
+  and returned 200, with or without `force` if the branch was new. It now
+  requires the ID of a commit the server holds, and otherwise returns 400 naming
+  `hash`. A `negotiate` `wants` entry shorter than four characters panicked the
+  serving thread. The HTTPS, SSH and `ironvcs://` clients dropped `needed`
+  entries that were not strings, so a clone went ahead without them, and
+  accepted any string as a ref hash. These now share one reader that refuses
+  the response instead. The object store treats a malformed ID as absent, so
+  it can no longer panic or resolve a path outside `objects/`.
 
 ## [4.3.0] - 2026-12-18
 
