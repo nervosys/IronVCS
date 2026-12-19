@@ -2064,6 +2064,11 @@ Tests: `serve::tests::an_object_id_in_a_body_is_checked_before_it_is_used`,
 `transport::remote_response_tests`, and
 `storage::objects::tests::an_id_that_is_not_one_is_absent_rather_than_a_panic_or_a_path`.
 
+The request line of the stdio and `ironvcs://` wires had the same defaults one
+level up, in two identical copies. Any `method` outside GET/POST/PUT/DELETE
+was served as `GET`, so a write the server did not understand got a read
+route's 200. Both loops now go through `serve::wire_request`.
+
 ### The `else` arm is where a fail-open default hides
 
 `detect_transport` had four branches and an `else`. The four tested for a

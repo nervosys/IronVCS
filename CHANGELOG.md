@@ -33,6 +33,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   accepted any string as a ref hash. These now share one reader that refuses
   the response instead. The object store treats a malformed ID as absent, so
   it can no longer panic or resolve a path outside `objects/`.
+- `ironvcs serve --stdio` and the `ironvcs://` daemon no longer serve an
+  unrecognized `method` (such as `PATCH`) as `GET`. They also no longer read a
+  missing `path` as `/`, or a `body` sent as a JSON object as an empty body.
+  Each is now a 400 naming the field.
 
 ## [4.3.0] - 2026-12-18
 

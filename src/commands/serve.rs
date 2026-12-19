@@ -220,19 +220,9 @@ pub fn execute_stdio() -> Result<ServeResponse, crate::errors::LitError> {
             }
         };
 
-        let method_str = req.get("method").and_then(|v| v.as_str()).unwrap_or("GET");
-        let path = req.get("path").and_then(|v| v.as_str()).unwrap_or("/");
-        let body = req.get("body").and_then(|v| v.as_str()).unwrap_or("");
-
-        let method = match method_str.to_uppercase().as_str() {
-            "GET" => Method::Get,
-            "POST" => Method::Post,
-            "PUT" => Method::Put,
-            "DELETE" => Method::Delete,
-            _ => Method::Get,
-        };
-
-        let (status, response_body) = match route_request(method, path, body, &repo_root) {
+        let routed = wire_request(&req)
+            .and_then(|(method, path, body)| route_request(method, path, body, &repo_root));
+        let (status, response_body) = match routed {
             Ok((s, b)) => (s, b),
             Err(e) => {
                 // SECURITY: Log internal message server-side, return generic message to client
@@ -333,19 +323,9 @@ fn handle_daemon_connection(stream: std::net::TcpStream, repo_root: &std::path::
             }
         };
 
-        let method_str = req.get("method").and_then(|v| v.as_str()).unwrap_or("GET");
-        let path = req.get("path").and_then(|v| v.as_str()).unwrap_or("/");
-        let body = req.get("body").and_then(|v| v.as_str()).unwrap_or("");
-
-        let method = match method_str.to_uppercase().as_str() {
-            "GET" => Method::Get,
-            "POST" => Method::Post,
-            "PUT" => Method::Put,
-            "DELETE" => Method::Delete,
-            _ => Method::Get,
-        };
-
-        let (status, response_body) = match route_request(method, path, body, repo_root) {
+        let routed = wire_request(&req)
+            .and_then(|(method, path, body)| route_request(method, path, body, repo_root));
+        let (status, response_body) = match routed {
             Ok((s, b)) => (s, b),
             Err(e) => {
                 // SECURITY: Log internal message server-side, return sanitized message to client (FINDING-002)
@@ -424,6 +404,36 @@ fn body_label(method: &str, route: &str) -> String {
 }
 
 /// A field or parameter whose value is not of the shape the route requires.
+/// The method, path and body of one request line on the stdio and `ironvcs://`
+/// wires, which share this protocol.
+///
+/// Both loops read these with `unwrap_or`: a missing `path` became `/`, a
+/// `body` sent as a JSON object rather than a string became `""`, and any
+/// `method` outside the four below -- `PATCH`, a typo -- became `GET`, so a
+/// write the server did not understand was answered by a read route with a
+/// 200. Every client sends all three as strings.
+fn wire_request(req: &serde_json::Value) -> Result<(Method, &str, &str), crate::errors::LitError> {
+    let label = "HTTP request line";
+    let method = match args::required_text(req, label, "method")?
+        .to_ascii_uppercase()
+        .as_str()
+    {
+        "GET" => Method::Get,
+        "POST" => Method::Post,
+        "PUT" => Method::Put,
+        "DELETE" => Method::Delete,
+        _ => {
+            return Err(invalid_field(
+                "method",
+                "Unsupported method; use GET, POST, PUT or DELETE",
+            ))
+        }
+    };
+    let path = args::required_text(req, label, "path")?;
+    let body = args::text(req, label, "body")?.unwrap_or("");
+    Ok((method, path, body))
+}
+
 fn invalid_field(field: &str, internal: impl Into<String>) -> crate::errors::LitError {
     crate::errors::LitError::invalid_input(internal)
         .with_details(crate::errors::ErrorDetails::names([field.to_string()]))
@@ -1260,6 +1270,35 @@ mod tests {
                 400,
                 "{body}"
             );
+        }
+    }
+
+    #[test]
+    fn a_wire_request_line_is_read_strictly() {
+        let ok = serde_json::json!({"method": "put", "path": "/p", "body": "{}"});
+        let (method, path, body) = wire_request(&ok).unwrap();
+        assert_eq!((method, path, body), (Method::Put, "/p", "{}"));
+        let no_body = serde_json::json!({"method": "GET", "path": "/p"});
+        assert_eq!(wire_request(&no_body).unwrap().2, "");
+
+        // `PATCH` was served as `GET`, a missing path as `/`, and an object
+        // body as `""`.
+        for (req, field) in [
+            (
+                serde_json::json!({"method": "PATCH", "path": "/p"}),
+                "method",
+            ),
+            (serde_json::json!({"path": "/p"}), "method"),
+            (serde_json::json!({"method": "GET"}), "path"),
+            (
+                serde_json::json!({"method": "POST", "path": "/p", "body": {"a": 1}}),
+                "body",
+            ),
+        ] {
+            let (status, body) = error_response(&wire_request(&req).unwrap_err());
+            assert_eq!(status, 400, "{req}");
+            let parsed: serde_json::Value = serde_json::from_str(&body).unwrap();
+            assert_eq!(parsed["error"]["details"]["names"][0], field, "{req}");
         }
     }
 }
