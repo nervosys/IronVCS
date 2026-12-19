@@ -544,27 +544,25 @@ impl RemoteRepo {
     pub fn list_refs(&self, kind: &str) -> Result<Vec<RemoteRef>, String> {
         match self {
             RemoteRepo::File { path } => {
+                // Each listing was `if let Ok(..)`, so a remote whose refs
+                // could not be read listed none, and a clone from it succeeded
+                // as an empty repository. The served form had the same hole
+                // (`serve.rs`, `/api/v1/transport/refs`); an absent `tags/` is
+                // already `Ok(empty)`.
+                let kinds: &[&str] = match kind {
+                    "all" => &["heads", "tags"],
+                    "heads" => &["heads"],
+                    "tags" => &["tags"],
+                    other => return Err(format!("Unknown ref kind '{}'", other)),
+                };
                 let mut result = Vec::new();
-                if kind == "all" || kind == "heads" {
-                    if let Ok(refs) = crate::core::refs::list_refs(path, "heads") {
-                        for r in refs {
-                            result.push(RemoteRef {
-                                kind: "heads".into(),
-                                name: r.name,
-                                hash: r.hash,
-                            });
-                        }
-                    }
-                }
-                if kind == "all" || kind == "tags" {
-                    if let Ok(refs) = crate::core::refs::list_refs(path, "tags") {
-                        for r in refs {
-                            result.push(RemoteRef {
-                                kind: "tags".into(),
-                                name: r.name,
-                                hash: r.hash,
-                            });
-                        }
+                for &kind in kinds {
+                    for r in crate::core::refs::list_refs(path, kind)? {
+                        result.push(RemoteRef {
+                            kind: kind.into(),
+                            name: r.name,
+                            hash: r.hash,
+                        });
                     }
                 }
                 Ok(result)
@@ -987,5 +985,32 @@ mod remote_response_tests {
         }
         assert!(parse_remote_refs(&json!({"refs": [{"hash": id}]}), "SSH").is_err());
         assert!(parse_remote_refs(&json!({}), "SSH").is_err());
+    }
+}
+
+#[cfg(test)]
+mod file_remote_tests {
+    use super::RemoteRepo;
+
+    #[test]
+    fn a_file_remote_whose_refs_cannot_be_read_is_not_empty() {
+        let temp = tempfile::TempDir::new().unwrap();
+        crate::commands::init::execute(false, Some(temp.path().to_string_lossy().to_string()))
+            .unwrap();
+        let remote = RemoteRepo::File {
+            path: temp.path().to_path_buf(),
+        };
+        assert!(remote.list_refs("all").unwrap().is_empty());
+
+        let heads = crate::core::layout::metadata_dir(temp.path())
+            .join("refs")
+            .join("heads");
+        let _ = std::fs::remove_dir_all(&heads);
+        std::fs::write(&heads, b"").unwrap();
+        // Was `Ok([])`: a clone from here succeeded with nothing.
+        assert!(remote.list_refs("heads").is_err());
+        assert!(remote.list_refs("all").is_err());
+        assert!(remote.list_branches().is_err());
+        assert!(remote.list_refs("tags").unwrap().is_empty());
     }
 }

@@ -6,7 +6,6 @@ use crate::storage::ObjectStore;
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, Write};
 use std::net::{IpAddr, TcpListener};
-use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use tiny_http::{Header, Method, Response, Server, StatusCode};
 
@@ -255,7 +254,7 @@ pub fn execute_daemon(port: u16) -> Result<ServeResponse, crate::errors::LitErro
     eprintln!("Repository: {}", repo_root.display());
     eprintln!("Press Ctrl+C to stop");
 
-    let rate_limiter = Arc::new(Mutex::new(RateLimiter::new()));
+    let mut rate_limiter = RateLimiter::new();
 
     for stream in listener.incoming() {
         let stream = match stream {
@@ -266,13 +265,13 @@ pub fn execute_daemon(port: u16) -> Result<ServeResponse, crate::errors::LitErro
             }
         };
 
-        // Rate limit per peer IP
+        // Rate limit per peer IP. Only this loop touches the limiter, so it
+        // needs no lock -- it had one, behind `if let Ok(..)`, which read as a
+        // limit that switches itself off if the lock is ever poisoned.
         if let Ok(addr) = stream.peer_addr() {
-            if let Ok(mut rl) = rate_limiter.lock() {
-                if !rl.check(addr.ip()) {
-                    // Silently drop over-limit connections
-                    continue;
-                }
+            if !rate_limiter.check(addr.ip()) {
+                // Silently drop over-limit connections
+                continue;
             }
         }
 

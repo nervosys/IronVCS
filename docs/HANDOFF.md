@@ -2079,6 +2079,13 @@ branch with an empty name. It now refuses a prefix that is not a directory,
 and that refusal is the fixture for
 `serve::tests::a_ref_listing_that_fails_is_not_an_empty_one`, which also covers
 the unknown-`kind` refusal.
+
+`RemoteRepo::File::list_refs` had the identical `if let Ok` pair, so a
+`file://` remote failed the same way. That is the served form's twin, not a
+new bug: the two listings are separate code with the same shape, and fixing
+one did not find the other. A grep for `if let Ok(` across `network/` did.
+(`collect_known_hashes` still swallows errors, but in the safe direction: a
+ref it misses only means sending an object the other side already has.)
 `clone --rev` had the same `if let Ok` around the tag listing on the client
 side, which turned a connection failure into "Remote revision not found".
 

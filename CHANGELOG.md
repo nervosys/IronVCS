@@ -43,6 +43,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reports a failed tag listing instead of "Remote revision not found".
 - A file where a refs directory belongs (such as `refs/heads`) is now reported
   as damage. It used to be listed as one ref with an empty name.
+- A `file://` remote whose refs cannot be read now fails the clone or fetch.
+  It used to list no refs, so cloning it succeeded as an empty repository.
 
 ## [4.3.0] - 2026-12-18
 
