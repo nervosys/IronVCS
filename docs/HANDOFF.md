@@ -2072,11 +2072,13 @@ route's 200. Both loops now go through `serve::wire_request`.
 `GET /api/v1/transport/refs` wrapped both listings in `if let Ok(..)`, so refs
 the server could not read answered 200 with none, and the client read that as
 an empty repository. `list_refs` already returns `Ok(empty)` for a missing
-directory, so the `if let` only ever hid real errors; it is `?` now. That
-propagation has **no test**. Making a refs directory fail to walk on Windows
-from a test was not straightforward: a file at `refs/heads` is walked as a
-single ref with an empty name, which is its own oddity and is not fixed. The
-unknown-`kind` refusal is tested (`an_unknown_ref_kind_is_refused_not_listed_empty`).
+directory, so the `if let` only ever hid real errors; it is `?` now. The
+obvious way to test that, a file where `refs/heads` belongs, did not fail at
+all. `WalkDir` yields a file root as its only entry, so `list_refs` listed one
+branch with an empty name. It now refuses a prefix that is not a directory,
+and that refusal is the fixture for
+`serve::tests::a_ref_listing_that_fails_is_not_an_empty_one`, which also covers
+the unknown-`kind` refusal.
 `clone --rev` had the same `if let Ok` around the tag listing on the client
 side, which turned a connection failure into "Remote revision not found".
 

@@ -1310,7 +1310,7 @@ mod tests {
     }
 
     #[test]
-    fn an_unknown_ref_kind_is_refused_not_listed_empty() {
+    fn a_ref_listing_that_fails_is_not_an_empty_one() {
         let temp = repo();
         let root = temp.path();
         let listed = |query: &str| match route_request(
@@ -1329,5 +1329,19 @@ mod tests {
         let (status, body) = listed("?kind=branch");
         assert_eq!(status, 400, "{body}");
         assert!(body.contains(r#""names":["kind"]"#), "{body}");
+
+        // Refs the server cannot read were a 200 listing none, which a clone
+        // took for an empty repository. A file where `refs/heads` belongs is
+        // one way to get there.
+        let heads = crate::core::layout::metadata_dir(root)
+            .join("refs")
+            .join("heads");
+        let _ = std::fs::remove_dir_all(&heads);
+        std::fs::write(&heads, b"").unwrap();
+        for query in ["?kind=heads", "?kind=all", ""] {
+            let (status, body) = listed(query);
+            assert_ne!(status, 200, "{query}: {body}");
+        }
+        assert_eq!(listed("?kind=tags").0, 200);
     }
 }

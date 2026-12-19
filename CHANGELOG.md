@@ -41,6 +41,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the server cannot read its refs, which a clone took for an empty repository.
   It now returns the error. An unknown `kind` is now a 400. `clone --rev` now
   reports a failed tag listing instead of "Remote revision not found".
+- A file where a refs directory belongs (such as `refs/heads`) is now reported
+  as damage. It used to be listed as one ref with an empty name.
 
 ## [4.3.0] - 2026-12-18
 

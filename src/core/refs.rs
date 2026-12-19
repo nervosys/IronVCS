@@ -369,6 +369,16 @@ pub fn list_refs(repo_path: &Path, prefix: &str) -> Result<Vec<Reference>, Strin
     if !refs_dir.exists() {
         return Ok(refs);
     }
+    // `WalkDir` yields a file root as its only entry, and its path relative to
+    // itself is empty: a file where `refs/heads` belongs was listed as one
+    // branch with no name, holding whatever the file held. That is a damaged
+    // repository, and saying so is the only honest listing.
+    if !refs_dir.is_dir() {
+        return Err(format!(
+            "Failed to read refs: refs/{} is not a directory",
+            prefix
+        ));
+    }
 
     for entry in walkdir::WalkDir::new(&refs_dir) {
         let entry = entry.map_err(|e| format!("Failed to read refs: {}", e))?;
