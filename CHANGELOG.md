@@ -37,6 +37,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   unrecognized `method` (such as `PATCH`) as `GET`. They also no longer read a
   missing `path` as `/`, or a `body` sent as a JSON object as an empty body.
   Each is now a 400 naming the field.
+- `GET /api/v1/transport/refs` no longer answers 200 with an empty list when
+  the server cannot read its refs, which a clone took for an empty repository.
+  It now returns the error. An unknown `kind` is now a 400. `clone --rev` now
+  reports a failed tag listing instead of "Remote revision not found".
 
 ## [4.3.0] - 2026-12-18
 

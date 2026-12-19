@@ -654,19 +654,26 @@ pub(crate) fn route_request(
         // List refs (branches + tags)
         (Method::Get, "/api/v1/transport/refs") => {
             let kind = parse_query_param(url, "kind").unwrap_or_else(|| "all".to_string());
-            let mut refs = Vec::new();
-            if kind == "all" || kind == "heads" {
-                if let Ok(head_refs) = crate::core::refs::list_refs(repo_root, "heads") {
-                    for r in head_refs {
-                        refs.push(serde_json::json!({"kind": "heads", "name": r.name, "hash": r.hash}));
-                    }
+            // Both listings were `if let Ok(..)`, so refs that could not be read
+            // -- a damaged encrypted index, an unreadable directory -- answered
+            // 200 with none, and a clone of that server succeeded as an empty
+            // repository. An absent `refs/tags` is already `Ok(empty)`. A
+            // `kind` outside the three was the same 200 with nothing in it.
+            let kinds: &[&str] = match kind.as_str() {
+                "all" => &["heads", "tags"],
+                "heads" => &["heads"],
+                "tags" => &["tags"],
+                _ => {
+                    return Err(invalid_field(
+                        "kind",
+                        "Unknown ref kind; use heads, tags or all",
+                    ))
                 }
-            }
-            if kind == "all" || kind == "tags" {
-                if let Ok(tag_refs) = crate::core::refs::list_refs(repo_root, "tags") {
-                    for r in tag_refs {
-                        refs.push(serde_json::json!({"kind": "tags", "name": r.name, "hash": r.hash}));
-                    }
+            };
+            let mut refs = Vec::new();
+            for &kind in kinds {
+                for r in crate::core::refs::list_refs(repo_root, kind)? {
+                    refs.push(serde_json::json!({"kind": kind, "name": r.name, "hash": r.hash}));
                 }
             }
             Ok((200, serde_json::json!({"refs": refs}).to_string()))
@@ -1300,5 +1307,27 @@ mod tests {
             let parsed: serde_json::Value = serde_json::from_str(&body).unwrap();
             assert_eq!(parsed["error"]["details"]["names"][0], field, "{req}");
         }
+    }
+
+    #[test]
+    fn an_unknown_ref_kind_is_refused_not_listed_empty() {
+        let temp = repo();
+        let root = temp.path();
+        let listed = |query: &str| match route_request(
+            Method::Get,
+            &format!("/api/v1/transport/refs{query}"),
+            "",
+            root,
+        ) {
+            Ok(ok) => ok,
+            Err(e) => error_response(&e),
+        };
+        for query in ["", "?kind=all", "?kind=heads", "?kind=tags"] {
+            assert_eq!(listed(query).0, 200, "{query}");
+        }
+        // `branch` is not a kind; this was a 200 with no refs in it.
+        let (status, body) = listed("?kind=branch");
+        assert_eq!(status, 400, "{body}");
+        assert!(body.contains(r#""names":["kind"]"#), "{body}");
     }
 }

@@ -2069,6 +2069,17 @@ level up, in two identical copies. Any `method` outside GET/POST/PUT/DELETE
 was served as `GET`, so a write the server did not understand got a read
 route's 200. Both loops now go through `serve::wire_request`.
 
+`GET /api/v1/transport/refs` wrapped both listings in `if let Ok(..)`, so refs
+the server could not read answered 200 with none, and the client read that as
+an empty repository. `list_refs` already returns `Ok(empty)` for a missing
+directory, so the `if let` only ever hid real errors; it is `?` now. That
+propagation has **no test**. Making a refs directory fail to walk on Windows
+from a test was not straightforward: a file at `refs/heads` is walked as a
+single ref with an empty name, which is its own oddity and is not fixed. The
+unknown-`kind` refusal is tested (`an_unknown_ref_kind_is_refused_not_listed_empty`).
+`clone --rev` had the same `if let Ok` around the tag listing on the client
+side, which turned a connection failure into "Remote revision not found".
+
 ### The `else` arm is where a fail-open default hides
 
 `detect_transport` had four branches and an `else`. The four tested for a

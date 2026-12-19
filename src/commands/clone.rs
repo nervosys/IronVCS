@@ -137,65 +137,61 @@ fn clone_into(
         DetachedRev { hash: String },
     }
 
-    let (checkout_target, wants, branches_to_track) = if let Some(ref wanted_branch) =
-        options.branch
-    {
-        let (_, hash) = remote_branches
-            .iter()
-            .find(|(name, _)| name == wanted_branch)
-            .ok_or_else(|| {
-                LitError::general(format!(
-                    "Remote branch '{}' not found on '{}'",
-                    wanted_branch, url
-                ))
-            })?;
-        (
-            CheckoutTarget::NamedBranch {
-                name: wanted_branch.clone(),
-                hash: hash.clone(),
-            },
-            vec![hash.clone()],
-            vec![(wanted_branch.clone(), hash.clone())],
-        )
-    } else if let Some(ref wanted_rev) = options.rev {
-        let resolved_hash = if let Some((_, h)) =
-            remote_branches.iter().find(|(name, _)| name == wanted_rev)
-        {
-            h.clone()
-        } else if let Ok(tags) = remote_repo.list_refs("tags") {
-            if let Some(tag_ref) = tags.iter().find(|r| r.name == *wanted_rev) {
-                tag_ref.hash.clone()
-            } else if ObjectHash::is_valid_hex(wanted_rev) {
-                wanted_rev.clone()
-            } else {
-                return Err(LitError::invalid_input(format!(
-                    "Remote revision '{}' not found (pass a remote branch, tag, or full commit hash)",
-                    wanted_rev
-                )));
-            }
-        } else if ObjectHash::is_valid_hex(wanted_rev) {
-            wanted_rev.clone()
-        } else {
-            return Err(LitError::invalid_input(format!(
+    let (checkout_target, wants, branches_to_track) =
+        if let Some(ref wanted_branch) = options.branch {
+            let (_, hash) = remote_branches
+                .iter()
+                .find(|(name, _)| name == wanted_branch)
+                .ok_or_else(|| {
+                    LitError::general(format!(
+                        "Remote branch '{}' not found on '{}'",
+                        wanted_branch, url
+                    ))
+                })?;
+            (
+                CheckoutTarget::NamedBranch {
+                    name: wanted_branch.clone(),
+                    hash: hash.clone(),
+                },
+                vec![hash.clone()],
+                vec![(wanted_branch.clone(), hash.clone())],
+            )
+        } else if let Some(ref wanted_rev) = options.rev {
+            let resolved_hash =
+                if let Some((_, h)) = remote_branches.iter().find(|(name, _)| name == wanted_rev) {
+                    h.clone()
+                } else if let Some(tag_ref) = remote_repo
+                    // This was `if let Ok(tags)`, so a tag listing that failed --
+                    // connection, auth, a server error -- fell through to "Remote
+                    // revision not found" and the real reason was lost.
+                    .list_refs("tags")?
+                    .into_iter()
+                    .find(|r| r.name == *wanted_rev)
+                {
+                    tag_ref.hash
+                } else if ObjectHash::is_valid_hex(wanted_rev) {
+                    wanted_rev.clone()
+                } else {
+                    return Err(LitError::invalid_input(format!(
                 "Remote revision '{}' not found (pass a remote branch, tag, or full commit hash)",
                 wanted_rev
             )));
+                };
+            (
+                CheckoutTarget::DetachedRev {
+                    hash: resolved_hash.clone(),
+                },
+                vec![resolved_hash],
+                Vec::new(),
+            )
+        } else {
+            let wants: Vec<String> = remote_branches.iter().map(|(_, h)| h.clone()).collect();
+            (
+                CheckoutTarget::DefaultBranch,
+                wants,
+                remote_branches.clone(),
+            )
         };
-        (
-            CheckoutTarget::DetachedRev {
-                hash: resolved_hash.clone(),
-            },
-            vec![resolved_hash],
-            Vec::new(),
-        )
-    } else {
-        let wants: Vec<String> = remote_branches.iter().map(|(_, h)| h.clone()).collect();
-        (
-            CheckoutTarget::DefaultBranch,
-            wants,
-            remote_branches.clone(),
-        )
-    };
 
     // Initialize the new repo
     fs::create_dir_all(target).map_err(|e| format!("Failed to create directory: {}", e))?;
