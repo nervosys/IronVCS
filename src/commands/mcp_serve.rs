@@ -1,4 +1,5 @@
 use crate::commands;
+use crate::commands::args::{count, flag, required_text, text, wrong_type};
 use crate::commands::serve::RateLimiter;
 use crate::ontology;
 use crate::response::McpServeResponse;
@@ -490,12 +491,13 @@ fn optional_index(
         None | Some(serde_json::Value::Null) => Ok(None),
         Some(v) => match v.as_u64() {
             Some(i) => Ok(Some(i as usize)),
-            None => Err(format!(
-                "{}: `index` must be a non-negative integer, not {}. Leaving it out means the \
-                 most recent entry, so a wrong type must not be read as that.",
-                tool, v
-            )
-            .into()),
+            None => Err(crate::errors::LitError::invalid_input(format!(
+                "{}: `index` must be a non-negative integer, but {} was sent. Leaving it out \
+                 means the most recent entry, so a wrong type must not be read as that.",
+                tool,
+                crate::commands::args::json_type(v)
+            ))
+            .with_details(crate::errors::ErrorDetails::names(["index".to_string()]))),
         },
     }
 }
@@ -892,144 +894,32 @@ fn get_mcp_tools() -> Vec<McpTool> {
         .collect()
 }
 
-/// Describe a JSON value by type, for an error message an agent can act on.
-fn json_type(value: &serde_json::Value) -> &'static str {
-    match value {
-        serde_json::Value::Null => "null",
-        serde_json::Value::Bool(_) => "a boolean",
-        serde_json::Value::Number(_) => "a number",
-        serde_json::Value::String(_) => "a string",
-        serde_json::Value::Array(_) => "an array",
-        serde_json::Value::Object(_) => "an object",
-    }
-}
+// The strict readers live in `commands::args`, shared with `batch`. These
+// keep the `(args, tool, name)` shape every call site below uses.
+//
+// Every flag in this dispatch once used `as_bool().unwrap_or(false)`, so a
+// JSON string `"true"` -- which several MCP clients produce, since they
+// stringify everything -- became `false` and the tool ran a different
+// operation and reported success. Driving the server confirmed three:
+//
+// * `ironvcs_tag` with `{"name":"v1","sign":"true","annotate":"true"}`
+//   returned `{"action":"create","annotated":false}` and a hash. The tag was
+//   lightweight and unsigned, and `tag --verify v1` then failed.
+// * `ironvcs_reset` with `{"target":"HEAD~1","hard":"true"}` performed a
+//   mixed reset and left the working tree dirty, while reporting success.
+// * `ironvcs_rebase` with `{"base":"side","abort":"true"}` ignored the abort
+//   and ran a rebase onto `side`.
+//
+// Silently doing less than asked is not the safe direction when the caller
+// is a program that will act on the claim of success.
 
-fn wrong_type(
-    tool: &str,
-    name: &str,
-    expected: &str,
-    got: &serde_json::Value,
-) -> crate::errors::LitError {
-    format!(
-        "{}: `{}` must be {}, but {} was sent. A wrongly typed argument is refused rather \
-         than ignored, because ignoring it would run a different operation than the one \
-         asked for and report success.",
-        tool,
-        name,
-        expected,
-        json_type(got)
-    )
-    .into()
-}
-
-/// Read a boolean flag strictly. Absent or null means false.
-///
-/// Every flag in this dispatch used `as_bool().unwrap_or(false)`, so a JSON
-/// string `"true"` -- which several MCP clients produce, since they stringify
-/// everything -- became `false` and the tool ran a different operation and
-/// reported success. Driving the server confirmed three of these concretely:
-///
-/// * `ironvcs_tag` with `{"name":"v1","sign":"true","annotate":"true"}`
-///   returned `{"action":"create","annotated":false}` and a hash. The tag was
-///   lightweight and unsigned, and `tag --verify v1` then failed. An agent
-///   that asked for a signature was told it succeeded and got none.
-/// * `ironvcs_reset` with `{"target":"HEAD~1","hard":"true"}` performed a
-///   mixed reset and left the working tree dirty, while reporting success.
-/// * `ironvcs_rebase` with `{"base":"side","abort":"true"}` ignored the abort
-///   and ran a rebase onto `side`.
-///
-/// Silently doing less than asked is not the safe direction when the caller
-/// is a program that will act on the claim of success.
-fn flag(args: &serde_json::Value, tool: &str, name: &str) -> Result<bool, crate::errors::LitError> {
-    match args.get(name) {
-        None | Some(serde_json::Value::Null) => Ok(false),
-        Some(serde_json::Value::Bool(b)) => Ok(*b),
-        Some(other) => Err(wrong_type(
-            tool,
-            name,
-            "a boolean, `true` or `false` without quotes",
-            other,
-        )),
-    }
-}
-
-/// Read an optional string strictly. Absent or null means absent.
-fn text<'a>(
-    args: &'a serde_json::Value,
-    tool: &str,
-    name: &str,
-) -> Result<Option<&'a str>, crate::errors::LitError> {
-    match args.get(name) {
-        None | Some(serde_json::Value::Null) => Ok(None),
-        Some(serde_json::Value::String(value)) => Ok(Some(value)),
-        Some(other) => Err(wrong_type(tool, name, "a string", other)),
-    }
-}
-
-/// Read a required string, distinguishing absent from wrongly typed.
-///
-/// These all used `.ok_or("...")`, which gave a missing argument and a
-/// wrongly typed one the same message, so an agent that sent a number could
-/// not tell it had sent the argument at all.
-fn required_text<'a>(
-    args: &'a serde_json::Value,
-    tool: &str,
-    name: &str,
-) -> Result<&'a str, crate::errors::LitError> {
-    match text(args, tool, name)? {
-        Some(value) => Ok(value),
-        None => Err(format!(
-            "{}: `{}` is required and was not sent. `tools/list` reports which arguments \
-             each tool requires.",
-            tool, name
-        )
-        .into()),
-    }
-}
-
-/// Read a required non-empty array of strings strictly.
+/// Read a required array of strings strictly. `[]` is accepted.
 fn required_string_list(
     args: &serde_json::Value,
     tool: &str,
     name: &str,
 ) -> Result<Vec<String>, crate::errors::LitError> {
-    match args.get(name) {
-        None | Some(serde_json::Value::Null) => Err(format!(
-            "{}: `{}` is required and was not sent. `tools/list` reports which arguments \
-             each tool requires.",
-            tool, name
-        )
-        .into()),
-        Some(serde_json::Value::Array(items)) => {
-            let mut out = Vec::with_capacity(items.len());
-            for item in items {
-                match item.as_str() {
-                    Some(s) => out.push(s.to_string()),
-                    None => {
-                        return Err(wrong_type(tool, name, "an array of strings", item));
-                    }
-                }
-            }
-            Ok(out)
-        }
-        Some(other) => Err(wrong_type(tool, name, "an array of strings", other)),
-    }
-}
-
-/// Read a bounded count strictly, falling back only when absent.
-fn count(
-    args: &serde_json::Value,
-    tool: &str,
-    name: &str,
-    default: usize,
-) -> Result<usize, crate::errors::LitError> {
-    match args.get(name) {
-        None | Some(serde_json::Value::Null) => Ok(default),
-        Some(value) => match value.as_u64() {
-            Some(n) => Ok(n as usize),
-            None => Err(wrong_type(tool, name, "a non-negative whole number", value)),
-        },
-    }
+    crate::commands::args::required_string_list(args, tool, name, false)
 }
 
 fn call_tool(

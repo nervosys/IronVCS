@@ -2016,6 +2016,28 @@ tell the caller to use `tools/list`, which exists only over MCP. Sharing the
 messages without making those arms surface-neutral would start telling HTTP and
 batch callers to run a method their transport does not have.
 
+**Fixed on 2026-12-18, after 4.3.0; not struck, per the rule in §2 about striking
+an item the same session it is fixed. Strike it once someone else has checked.**
+The warning above had already come true before the collapse: a batch line
+matched the same message-text arms as MCP, so `batch` was *already* telling
+callers to run `tools/list`. Driving `ironvcs batch --dry-run` showed it, and
+showed two more things wrong with these refusals. They were `GENERAL_ERROR`,
+so the caller got "Operation failed" with `recoverable: false` for a request
+that changing one argument would fix. And "the message names which one" was
+false, because sanitizing strips the message.
+
+`src/commands/args.rs` now holds the only copy. Every refusal is
+`INVALID_INPUT`, with the argument name in `error.details.names` (which
+survives sanitizing) and the type, never the value, in the message. The
+message starts with the caller's label (`ironvcs_tag`, `batch commit`), and
+the arms in `suggestions()` check `BATCH_LABEL_PREFIX` before giving
+MCP-only advice. `mcp_serve.rs` and `batch.rs` keep thin wrappers for their
+own call shapes. `mcp_serve::optional_index` had the same value-echo and code,
+and is fixed too. **Still open:** `serve.rs` parses the same fields raw. It is
+the HTTP surface, so it needs a third label and arm set, not the MCP advice.
+The test that pins the surface split is
+`args::tests::advice_matches_the_surface_that_refused`.
+
 ### The `else` arm is where a fail-open default hides
 
 `detect_transport` had four branches and an `else`. The four tested for a

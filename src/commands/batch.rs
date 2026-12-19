@@ -258,28 +258,20 @@ pub(crate) const BATCH_COMMANDS: [&str; 7] = [
     "add", "commit", "status", "branch", "checkout", "log", "snapshot",
 ];
 
-fn wrong_type(
-    command: &str,
-    name: &str,
-    expected: &str,
-    got: &serde_json::Value,
-) -> crate::errors::LitError {
+// The strict readers live in `commands::args`, shared with `mcp_serve`.
+// These supply the `batch <command>` label, which is also how `suggestions()`
+// knows the refusal came from a batch line and not from MCP.
+fn label(op: &BatchOperation) -> String {
     format!(
-        "batch {}: `{}` must be {}, not {}. A wrongly typed argument is refused rather than \
-         ignored, because ignoring it would run a different operation than the one asked for \
-         and report success.",
-        command, name, expected, got
+        "{}{}",
+        crate::commands::args::BATCH_LABEL_PREFIX,
+        op.command
     )
-    .into()
 }
 
 /// Read an optional boolean strictly.
 fn flag(op: &BatchOperation, name: &str) -> Result<bool, crate::errors::LitError> {
-    match op.args.get(name) {
-        None | Some(serde_json::Value::Null) => Ok(false),
-        Some(serde_json::Value::Bool(b)) => Ok(*b),
-        Some(other) => Err(wrong_type(&op.command, name, "true or false", other)),
-    }
+    crate::commands::args::flag(&op.args, &label(op), name)
 }
 
 /// Read an optional string strictly.
@@ -287,11 +279,7 @@ fn text<'a>(
     op: &'a BatchOperation,
     name: &str,
 ) -> Result<Option<&'a str>, crate::errors::LitError> {
-    match op.args.get(name) {
-        None | Some(serde_json::Value::Null) => Ok(None),
-        Some(serde_json::Value::String(s)) => Ok(Some(s)),
-        Some(other) => Err(wrong_type(&op.command, name, "a string", other)),
-    }
+    crate::commands::args::text(&op.args, &label(op), name)
 }
 
 /// Read a required string, distinguishing absent from wrongly typed.
@@ -299,15 +287,7 @@ fn required_text<'a>(
     op: &'a BatchOperation,
     name: &str,
 ) -> Result<&'a str, crate::errors::LitError> {
-    match op.args.get(name) {
-        None | Some(serde_json::Value::Null) => Err(format!(
-            "batch {}: `{}` is required and was not sent",
-            op.command, name
-        )
-        .into()),
-        Some(serde_json::Value::String(s)) => Ok(s),
-        Some(other) => Err(wrong_type(&op.command, name, "a string", other)),
-    }
+    crate::commands::args::required_text(&op.args, &label(op), name)
 }
 
 /// Read an optional count strictly.
@@ -316,18 +296,12 @@ fn count(
     name: &str,
     default: usize,
 ) -> Result<usize, crate::errors::LitError> {
-    match op.args.get(name) {
-        None | Some(serde_json::Value::Null) => Ok(default),
-        Some(value) => match value.as_u64() {
-            Some(n) => Ok(n as usize),
-            None => Err(wrong_type(
-                &op.command,
-                name,
-                "a non-negative whole number",
-                value,
-            )),
-        },
-    }
+    crate::commands::args::count(&op.args, &label(op), name, default)
+}
+
+/// Read a required, non-empty list of file paths.
+fn files(op: &BatchOperation) -> Result<Vec<String>, crate::errors::LitError> {
+    crate::commands::args::required_string_list(&op.args, &label(op), "files", true)
 }
 
 /// Check an operation's command name and arguments without running it.
@@ -342,21 +316,7 @@ fn count(
 fn validate(op: &BatchOperation) -> Result<(), crate::errors::LitError> {
     match op.command.as_str() {
         "add" => {
-            let files = op.args.get("files");
-            let ok = files
-                .and_then(|v| v.as_array())
-                .map(|a| !a.is_empty() && a.iter().all(|f| f.is_string()))
-                .unwrap_or(false);
-            if !ok {
-                return Err(match files {
-                    None | Some(serde_json::Value::Null) => {
-                        "batch add: `files` is required and was not sent".into()
-                    }
-                    Some(other) => {
-                        wrong_type(&op.command, "files", "a non-empty array of strings", other)
-                    }
-                });
-            }
+            files(op)?;
             Ok(())
         }
         "commit" => {
@@ -403,12 +363,7 @@ fn execute_single_operation(
     validate(op)?;
     match op.command.as_str() {
         "add" => {
-            let files: Vec<String> = op
-                .args
-                .get("files")
-                .and_then(|v| serde_json::from_value(v.clone()).ok())
-                .unwrap_or_default();
-            let resp = crate::commands::add::execute(files)?;
+            let resp = crate::commands::add::execute(files(op)?)?;
             serde_json::to_value(&resp).map_err(|e| e.to_string().into())
         }
         "commit" => {
@@ -536,5 +491,9 @@ mod batch_command_list_tests {
             "a wrongly typed `target` was reported as absent: {msg}"
         );
         assert!(msg.contains("must be a string"), "got: {msg}");
+        assert!(
+            !msg.contains("12345"),
+            "the caller's value was echoed into the error: {msg}"
+        );
     }
 }

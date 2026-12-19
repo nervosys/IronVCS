@@ -921,15 +921,34 @@ impl LitError {
             // making the refusal legible would have traded a silent wrong
             // action for an unexplained failure, and an agent cannot act on
             // either.
-            LitError::General(msg)
-                if msg.contains("A wrongly typed argument is refused rather than ignored") =>
+            //
+            // `commands::args` raises these for both MCP and `batch`, and
+            // only MCP has `tools/list`: a batch caller told to run it is
+            // sent to a method its transport does not have. The label at the
+            // start of the message says which surface refused.
+            LitError::General(msg) | LitError::InvalidInput(msg)
+                if msg.contains(crate::commands::args::WRONG_TYPE_MARKER)
+                    && msg.starts_with(crate::commands::args::BATCH_LABEL_PREFIX) =>
             {
                 vec![
                     "Send JSON types, not strings that look like them: `true`, not `\"true\"`; \
                      `2`, not `\"2\"`",
-                    "The argument was refused rather than defaulted, because defaulting it \
-                     would run a different operation than the one asked for and report \
-                     success",
+                    "error.details.names holds the argument at fault; the line was refused \
+                     rather than run with a default, which would have reported success for \
+                     a different operation",
+                    "`batch --dry-run` checks every line's arguments without running any of \
+                     them",
+                ]
+            }
+            LitError::General(msg) | LitError::InvalidInput(msg)
+                if msg.contains(crate::commands::args::WRONG_TYPE_MARKER) =>
+            {
+                vec![
+                    "Send JSON types, not strings that look like them: `true`, not `\"true\"`; \
+                     `2`, not `\"2\"`",
+                    "error.details.names holds the argument at fault; it was refused rather \
+                     than defaulted, because defaulting it would run a different operation \
+                     than the one asked for and report success",
                     "`tools/list` gives each tool's schema, including the type of every \
                      argument",
                 ]
@@ -1326,14 +1345,28 @@ impl LitError {
                      unreadable file only if you know no agent is working on that path",
                 ]
             }
-            LitError::General(msg) if msg.contains("is required and was not sent") => {
+            LitError::General(msg) | LitError::InvalidInput(msg)
+                if msg.contains(crate::commands::args::MISSING_MARKER)
+                    && msg.starts_with(crate::commands::args::BATCH_LABEL_PREFIX) =>
+            {
                 vec![
-                    "A required argument was missing; the message names which one",
+                    "A required argument was missing; error.details.names holds which one",
+                    "`batch --dry-run` checks every line's arguments without running any of \
+                     them",
+                ]
+            }
+            LitError::General(msg) | LitError::InvalidInput(msg)
+                if msg.contains(crate::commands::args::MISSING_MARKER) =>
+            {
+                vec![
+                    "A required argument was missing; error.details.names holds which one",
                     "`tools/list` reports which arguments each tool requires and what types \
                      they take",
                 ]
             }
-            LitError::General(msg) if msg.contains("`index` must be a non-negative integer") => {
+            LitError::General(msg) | LitError::InvalidInput(msg)
+                if msg.contains("`index` must be a non-negative integer") =>
+            {
                 vec![
                     "`index` must be a JSON number, not a string: `2`, not `\"2\"`",
                     "A wrongly typed `index` is refused rather than ignored, because ignoring \

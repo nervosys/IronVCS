@@ -6,6 +6,17 @@ file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- Missing or wrongly typed arguments to MCP tools and `batch` lines now return
+  `INVALID_INPUT` with the argument named in `error.details.names`. They used
+  to return `GENERAL_ERROR` ("Operation failed", `recoverable: false`) and named
+  the argument only in the message, which is sanitized away. Batch refusals no
+  longer advise running `tools/list`, which only MCP has. The error no longer
+  echoes the caller's value, only its JSON type.
+
 ## [4.3.0] - 2026-12-18
 
 ### Added

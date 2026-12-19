@@ -4,6 +4,7 @@ pub mod agent;
 pub mod agent_profile;
 pub mod ai;
 pub mod amend;
+pub mod args;
 pub mod batch;
 pub mod bisect;
 pub mod blame;
