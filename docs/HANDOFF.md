@@ -2128,6 +2128,15 @@ the old code: `merge::an_unreadable_local_branch_is_not_merged_as_the_remote_one
 `list_refs(..).unwrap_or_default()` and printed "unknown" for each one. They
 use `?` now; test `stack::stack_listings_report_a_ref_store_they_cannot_read`.
 
+`content_type::load_all_types` skipped a registered type whose JSON did not
+parse (`if let Ok`), and `execute_detect` fell back to the builtins with
+`.ok()` if loading failed. The type's `lfs_threshold` was then ignored by
+`lfs migrate` without a word. Both now report the error; the unit test
+`a_registered_type_that_does_not_parse_is_an_error_not_an_omission` fails on
+the old code. Not a bug but worth knowing: `add` does not read
+`.ironvcsignore` at all. It skips only hidden entries, and `status` is the
+only reader of the ignore file.
+
 The restack test turned up something left open on purpose. `status`'s
 `head_tree_files` reads an unreadable HEAD, or a HEAD whose commit or tree
 cannot be read, as an empty tree. Its doc comment says this is deliberate, so

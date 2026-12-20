@@ -2119,11 +2119,21 @@ fn load_all_types(repo_root: &Path) -> Result<Vec<ContentType>, LitError> {
             {
                 let json =
                     fs::read_to_string(entry.path()).map_err(|e| LitError::io(e.to_string()))?;
-                if let Ok(ct) = serde_json::from_str::<ContentType>(&json) {
-                    builtins.retain(|t| t.id != ct.id);
-                    custom.retain(|t: &ContentType| t.id != ct.id);
-                    custom.push(ct);
-                }
+                // Not `if let Ok(..)`: a registered type whose file did not
+                // parse was dropped without a word, and everything that reads
+                // the types -- `detect`, and `lfs migrate`, which takes its
+                // per-type threshold from them -- went on as if the type had
+                // never been registered.
+                let ct = serde_json::from_str::<ContentType>(&json).map_err(|e| {
+                    LitError::general(format!(
+                        "content type file {} could not be read: {}",
+                        entry.path().display(),
+                        e
+                    ))
+                })?;
+                builtins.retain(|t| t.id != ct.id);
+                custom.retain(|t: &ContentType| t.id != ct.id);
+                custom.push(ct);
             }
         }
     }
@@ -2329,10 +2339,14 @@ fn gguf_header(bytes: &[u8]) -> Option<serde_json::Value> {
 
 pub fn execute_detect(paths: Vec<String>) -> Result<ContentTypeResponse, LitError> {
     let mut results: HashMap<String, serde_json::Value> = HashMap::new();
-    let types = find_repo_root()
-        .ok()
-        .and_then(|root| load_all_types(&root).ok())
-        .unwrap_or_else(builtin_types);
+    // Outside a repository there are only the builtins. Inside one, a failure
+    // to load its registered types is reported: `.ok()` here answered with
+    // the builtins alone, a detection that silently ignored the repository's
+    // own registrations.
+    let types = match find_repo_root() {
+        Ok(root) => load_all_types(&root)?,
+        Err(_) => builtin_types(),
+    };
 
     for path in &paths {
         use std::io::Read;
@@ -2416,4 +2430,27 @@ pub fn execute_detect(paths: Vec<String>) -> Result<ContentTypeResponse, LitErro
         message: format!("Detected types for {} file(s)", paths.len()),
         details: Some(serde_json::to_value(&results).unwrap_or_default()),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_registered_type_that_does_not_parse_is_an_error_not_an_omission() {
+        let temp = tempfile::TempDir::new().unwrap();
+        crate::commands::init::execute(false, Some(temp.path().to_string_lossy().to_string()))
+            .unwrap();
+        let dir = types_dir(temp.path());
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("custom_weights.json"), b"{ \"id\": ").unwrap();
+
+        let err = load_all_types(temp.path())
+            .expect_err("a content type file that does not parse was skipped");
+        assert!(
+            err.internal_message().contains("custom_weights.json"),
+            "the error does not name the file: {}",
+            err.internal_message()
+        );
+    }
 }

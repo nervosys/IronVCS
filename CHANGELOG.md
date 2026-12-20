@@ -68,6 +68,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   "uncommitted changes … Commit or stash them first".
 - `stack list`, `stack show` and `workspace list` fail when the branch refs
   cannot be read, instead of listing every branch with the head "unknown".
+- A registered content type whose file does not parse is now an error that
+  names the file. It used to be dropped silently, so `content-type detect`
+  and `lfs migrate`, which takes its per-type threshold from these types,
+  behaved as if the type had never been registered. Inside a repository,
+  `detect` also reports a failure to load its types instead of falling back to
+  the builtins.
 
 ## [4.3.0] - 2026-12-18
 
