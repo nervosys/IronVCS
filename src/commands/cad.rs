@@ -5,7 +5,7 @@ use crate::cad::comment::build_comment;
 use crate::cad::render::RenderConfig;
 use crate::cad::review::{run_review, upsert_pr_cad_comment, ReviewManifest, ReviewOptions};
 use crate::commands::pr::get_pr;
-use crate::core::{find_repo_root, read_head, read_ref, Object, ObjectHash, Tree};
+use crate::core::{find_repo_root, Object, ObjectHash, Tree};
 use crate::errors::LitError;
 use crate::response::CadResponse;
 use crate::storage::ObjectStore;
@@ -317,18 +317,10 @@ pub fn execute_comment(
     })
 }
 
+/// A private copy of `core::revision::resolve` until 2026-12-19; see the note
+/// on `diff::resolve_ref`, which had the same one.
 fn resolve_ref_hash(repo_root: &Path, reference: &str) -> Result<ObjectHash, LitError> {
-    if reference == "HEAD" {
-        let head = read_head(repo_root)?;
-        return Ok(ObjectHash::from_hex(head));
-    }
-    if let Ok(hash) = read_ref(repo_root, &format!("heads/{}", reference)) {
-        return Ok(ObjectHash::from_hex(hash));
-    }
-    if let Ok(hash) = read_ref(repo_root, &format!("tags/{}", reference)) {
-        return Ok(ObjectHash::from_hex(hash));
-    }
-    Ok(ObjectHash::from_hex(reference.to_string()))
+    crate::core::revision::resolve(repo_root, reference).map(ObjectHash::from_hex)
 }
 
 fn read_commit_and_tree(

@@ -1,5 +1,5 @@
 use crate::core::{
-    find_repo_root, list_refs, read_ref, update_head, write_ref, Object, ObjectHash, Tree,
+    find_ref, find_repo_root, list_refs, update_head, write_ref, Object, ObjectHash, Tree,
 };
 use crate::response::CheckoutResponse;
 use crate::storage::{Index, ObjectStore};
@@ -63,7 +63,10 @@ pub fn execute_at(
     let mut warnings: Vec<String> = Vec::new();
     let previously_tracked = tracked_by_head(&repo_root, &mut warnings);
 
-    if let Ok(commit_hash) = read_ref(&repo_root, &format!("heads/{}", target)) {
+    // `find_ref`: with `if let Ok(read_ref(..))` a local branch that could not
+    // be read fell through to the remote-branch path below, which *writes*
+    // `heads/<target>` -- replacing the local branch with the remote's tip.
+    if let Some(commit_hash) = find_ref(&repo_root, &format!("heads/{}", target))? {
         let hash = ObjectHash::from_hex(commit_hash);
         refuse_if_work_would_be_lost(&repo_root, &hash, force, &target)?;
         // HEAD last. See the note on `checkout_commit`.

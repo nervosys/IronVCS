@@ -469,6 +469,35 @@ fn a_fetched_branch_can_be_checked_out_by_name() {
     );
 }
 
+/// A local branch that exists but cannot be read is not a missing one. The
+/// check was `if let Ok(read_ref(..))`, so the failure fell through to the
+/// remote-branch path above, which *writes* `heads/<name>`: the local branch
+/// was replaced by the remote's tip and its own commits left unreachable.
+#[test]
+fn an_unreadable_local_branch_is_not_replaced_by_the_remote_one() {
+    let temp = init_test_repo();
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+
+    create_file(temp.path(), "a.txt", "one");
+    ironvcs::commands::add::execute(vec!["a.txt".to_string()]).unwrap();
+    let commit = ironvcs::commands::commit::execute("one".to_string(), None).unwrap();
+    ironvcs::core::write_ref(temp.path(), "remotes/origin/feature", &commit.hash).unwrap();
+    ironvcs::core::write_ref(temp.path(), "heads/feature", &commit.hash).unwrap();
+
+    let local = ironvcs::core::metadata_dir(temp.path())
+        .join("refs")
+        .join("heads")
+        .join("feature");
+    fs::write(&local, [0xff, 0xfe]).unwrap();
+
+    assert!(ironvcs::commands::checkout::execute("feature".to_string(), false, false).is_err());
+    assert_eq!(
+        fs::read(&local).unwrap(),
+        [0xff, 0xfe],
+        "the local branch was overwritten"
+    );
+}
+
 /// Spelled `<remote>/<branch>`, the checkout is detached on purpose: a
 /// remote-tracking ref is not somewhere commits can go, and quietly creating a
 /// local branch whose name contains a slash would be a different thing from

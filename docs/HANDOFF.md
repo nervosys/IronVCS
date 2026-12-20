@@ -2086,6 +2086,21 @@ new bug: the two listings are separate code with the same shape, and fixing
 one did not find the other. A grep for `if let Ok(` across `network/` did.
 (`collect_known_hashes` still swallows errors, but in the safe direction: a
 ref it misses only means sending an object the other side already has.)
+
+The same shape on local refs was worse, because the fall-through wrote.
+`checkout` tried `if let Ok(read_ref(heads/X))` and otherwise took the
+remote-branch path, which writes `heads/X`. So a local branch that existed
+but failed to read (a damaged file, or one of the transient Windows handle
+failures recorded in §4) was replaced by `origin/X`, and its own commits were
+left unreachable. `branch` and `tag` checked "already exists?" with
+`read_ref(..).is_ok()`, so an unreadable ref read as a free name and was
+overwritten. `revision::resolve` let a same-named tag answer for an
+unreadable branch. `refs::find_ref` returns `Ok(None)` only when the ref is
+absent (missing, a directory, or an invalid name) and an error otherwise.
+All seven call sites use it now. `diff` and `cad` also had private copies of
+the resolver, which are gone. The checkout test
+(`checkout::an_unreadable_local_branch_is_not_replaced_by_the_remote_one`)
+was run against the old code and failed there.
 `clone --rev` had the same `if let Ok` around the tag listing on the client
 side, which turned a connection failure into "Remote revision not found".
 

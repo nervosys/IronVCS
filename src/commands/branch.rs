@@ -26,7 +26,9 @@ pub fn refuse_if_branch_exists(
     repo_root: &std::path::Path,
     branch: &str,
 ) -> Result<(), crate::errors::LitError> {
-    if crate::core::read_ref(repo_root, &format!("heads/{}", branch)).is_ok() {
+    // `find_ref`, not `read_ref(..).is_ok()`: a branch that exists but cannot
+    // be read read as free, and was overwritten.
+    if crate::core::find_ref(repo_root, &format!("heads/{}", branch))?.is_some() {
         return Err(crate::errors::LitError::general(format!(
             "Branch '{}' already exists. Creating it again would move it to HEAD, and its \
              commits would be reachable only from the reflog. Switch to it instead, or \
@@ -111,5 +113,29 @@ pub fn execute_at(
         }
 
         Ok(BranchResponse::List { branches })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_unreadable_branch_is_not_taken_for_a_free_name() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let root = temp.path();
+        crate::commands::init::execute(false, Some(root.to_string_lossy().to_string())).unwrap();
+        assert!(refuse_if_branch_exists(root, "work").is_ok());
+        crate::core::write_ref(root, "heads/work", &"a".repeat(128)).unwrap();
+        assert!(refuse_if_branch_exists(root, "work").is_err());
+
+        let path = crate::core::metadata_dir(root)
+            .join("refs")
+            .join("heads")
+            .join("work");
+        std::fs::write(&path, [0xff, 0xfe]).unwrap();
+        // Was `Ok(())`, and creating the branch then overwrote it.
+        assert!(refuse_if_branch_exists(root, "work").is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), [0xff, 0xfe]);
     }
 }

@@ -45,6 +45,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as damage. It used to be listed as one ref with an empty name.
 - A `file://` remote whose refs cannot be read now fails the clone or fetch.
   It used to list no refs, so cloning it succeeded as an empty repository.
+- A branch or tag that exists but cannot be read is no longer treated as
+  missing. Before, `checkout <branch>` could replace the local branch with
+  the same-named remote branch, `branch` and `tag` could overwrite it as if
+  the name were free, and revision lookup could resolve a same-named tag
+  instead. Each now reports the read error. `diff` and `cad` now use the shared
+  revision resolver, so they accept `HEAD~N`, and a name that is not a branch,
+  tag or full hash is refused as such instead of reported as a missing object.
 
 ## [4.3.0] - 2026-12-18
 

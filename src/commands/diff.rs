@@ -184,28 +184,16 @@ fn diff_refs(
     diff_trees(&tree1, &tree2, store).map_err(Into::into)
 }
 
-/// Resolve a ref string to an ObjectHash — supports branch names, HEAD, and raw hashes
+/// Resolve a ref string to an ObjectHash.
+///
+/// This was a private copy of `core::revision::resolve` without `HEAD~N`, that
+/// wrapped any unrecognised string as an object ID (so a typo came back as a
+/// missing object) and read an unreadable branch as absent.
 fn resolve_ref(
     repo_root: &std::path::Path,
     reference: &str,
 ) -> Result<ObjectHash, crate::errors::LitError> {
-    if reference == "HEAD" {
-        let head = crate::core::read_head(repo_root)?;
-        return Ok(ObjectHash::from_hex(head));
-    }
-
-    // Try as branch ref
-    if let Ok(hash) = crate::core::read_ref(repo_root, &format!("heads/{}", reference)) {
-        return Ok(ObjectHash::from_hex(hash));
-    }
-
-    // Try as tag ref
-    if let Ok(hash) = crate::core::read_ref(repo_root, &format!("tags/{}", reference)) {
-        return Ok(ObjectHash::from_hex(hash));
-    }
-
-    // Try as raw hash
-    Ok(ObjectHash::from_hex(reference.to_string()))
+    crate::core::revision::resolve(repo_root, reference).map(ObjectHash::from_hex)
 }
 
 /// Get the tree object from a commit

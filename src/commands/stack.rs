@@ -421,14 +421,14 @@ pub fn execute_restack() -> Result<StackResponse, LitError> {
     let mut warnings: Vec<String> = Vec::new();
     let mut active_plan: Vec<(String, String)> = Vec::new();
     for (branch, base) in ordered {
-        if read_ref(&repo_root, &format!("heads/{}", branch)).is_err() {
+        if crate::core::find_ref(&repo_root, &format!("heads/{}", branch))?.is_none() {
             warnings.push(format!(
                 "Skipping stacked branch '{}' because its ref no longer exists",
                 branch
             ));
             continue;
         }
-        if read_ref(&repo_root, &format!("heads/{}", base)).is_err() {
+        if crate::core::find_ref(&repo_root, &format!("heads/{}", base))?.is_none() {
             return Err(LitError::general(format!(
                 "Cannot restack '{}' because its base branch '{}' does not exist",
                 branch, base

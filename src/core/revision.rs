@@ -53,11 +53,14 @@ pub fn resolve(repo_root: &Path, target: &str) -> Result<String, LitError> {
         return Ok(read_head(repo_root)?);
     }
 
-    if let Ok(hash) = crate::core::read_ref(repo_root, &format!("heads/{}", target)) {
+    // `find_ref`, not `if let Ok(read_ref(..))`: a branch that exists but
+    // cannot be read used to fall through, and a tag of the same name was
+    // resolved in its place without a word.
+    if let Some(hash) = crate::core::find_ref(repo_root, &format!("heads/{}", target))? {
         return Ok(hash);
     }
 
-    if let Ok(hash) = crate::core::read_ref(repo_root, &format!("tags/{}", target)) {
+    if let Some(hash) = crate::core::find_ref(repo_root, &format!("tags/{}", target))? {
         return Ok(hash);
     }
 
@@ -248,5 +251,24 @@ mod tests {
         assert!(ancestor_suffix("HEAD").is_none());
         assert!(ancestor_suffix("HEADS").is_none());
         assert!(ancestor_suffix("main").is_none());
+    }
+
+    #[test]
+    fn an_unreadable_branch_is_not_resolved_as_the_tag_of_the_same_name() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let root = temp.path();
+        crate::commands::init::execute(false, Some(root.to_string_lossy().to_string())).unwrap();
+        let tag = "b".repeat(128);
+        crate::core::write_ref(root, "tags/v1", &tag).unwrap();
+        assert_eq!(resolve(root, "v1").unwrap(), tag);
+
+        crate::core::write_ref(root, "heads/v1", &"a".repeat(128)).unwrap();
+        let branch = crate::core::metadata_dir(root)
+            .join("refs")
+            .join("heads")
+            .join("v1");
+        std::fs::write(branch, [0xff, 0xfe]).unwrap();
+        // Was `Ok(tag)`: the branch failed to read and the tag answered for it.
+        assert!(resolve(root, "v1").is_err());
     }
 }

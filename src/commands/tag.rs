@@ -99,7 +99,8 @@ fn create_lightweight_tag(
     target_hash: &str,
 ) -> Result<TagResponse, crate::errors::LitError> {
     // Check tag doesn't already exist
-    if crate::core::refs::read_ref(repo_root, &format!("tags/{}", tag_name)).is_ok() {
+    // `find_ref`: an unreadable tag read as free and was overwritten.
+    if crate::core::refs::find_ref(repo_root, &format!("tags/{}", tag_name))?.is_some() {
         return Err(format!("tag '{}' already exists", tag_name).into());
     }
 
@@ -122,7 +123,8 @@ fn create_annotated_tag(
     sign: bool,
 ) -> Result<TagResponse, crate::errors::LitError> {
     // Check tag doesn't already exist
-    if crate::core::refs::read_ref(repo_root, &format!("tags/{}", tag_name)).is_ok() {
+    // `find_ref`: an unreadable tag read as free and was overwritten.
+    if crate::core::refs::find_ref(repo_root, &format!("tags/{}", tag_name))?.is_some() {
         return Err(format!("tag '{}' already exists", tag_name).into());
     }
 

@@ -208,6 +208,34 @@ pub fn read_ref(repo_path: &Path, ref_name: &str) -> Result<String, String> {
     read_ref_file(&ref_path, repo_path)
 }
 
+/// `read_ref`, with absence as `Ok(None)` and only absence.
+///
+/// Callers that try one kind of ref and fall back to another, or that check
+/// whether a name is free, used `read_ref(..).is_ok()` or `if let Ok(..)`,
+/// which reads *every* failure as "not there". For a ref that exists but
+/// cannot be read -- a damaged file, a transient handle on Windows, an index
+/// that will not decrypt -- that meant `branch` and `tag` overwrote it as if
+/// the name were free, `checkout` replaced a local branch with the remote's
+/// tip, and revision lookup quietly resolved a same-named tag instead.
+///
+/// A name that is not a valid ref name, and a directory where the ref would
+/// be (`feature` when `feature/x` exists), are absent: no ref can be there.
+pub fn find_ref(repo_path: &Path, ref_name: &str) -> Result<Option<String>, String> {
+    if validate_ref_name(ref_name).is_err() {
+        return Ok(None);
+    }
+    if encryption_enabled(repo_path) {
+        if let Some(hash) = load_refs_index(repo_path)?.get(ref_name) {
+            return Ok(Some(hash.clone()));
+        }
+    }
+    let ref_path = get_lit_dir(repo_path).join("refs").join(ref_name);
+    if !ref_path.is_file() {
+        return Ok(None);
+    }
+    read_ref_file(&ref_path, repo_path).map(Some)
+}
+
 /// Read an encrypted reference file
 pub fn read_ref_encrypted(
     repo_path: &Path,
@@ -609,6 +637,28 @@ mod tests {
     use super::*;
     use crate::crypto::encryption::EncryptionConfig;
     use tempfile::TempDir;
+
+    #[test]
+    fn find_ref_reads_only_absence_as_absent() {
+        let temp = TempDir::new().unwrap();
+        let root = temp.path();
+        crate::commands::init::execute(false, Some(root.to_string_lossy().to_string())).unwrap();
+        let id = "a".repeat(128);
+        write_ref(root, "heads/main", &id).unwrap();
+        write_ref(root, "heads/feature/x", &id).unwrap();
+
+        assert_eq!(find_ref(root, "heads/main").unwrap(), Some(id));
+        assert_eq!(find_ref(root, "heads/nope").unwrap(), None);
+        // A directory where the ref would be, and a name no ref can have.
+        assert_eq!(find_ref(root, "heads/feature").unwrap(), None);
+        assert_eq!(find_ref(root, "heads/../../x").unwrap(), None);
+
+        // Present but unreadable is an error, not "not there".
+        let path = get_lit_dir(root).join("refs").join("heads").join("main");
+        fs::write(&path, [0xff, 0xfe, 0x00]).unwrap();
+        assert!(read_ref(root, "heads/main").is_err());
+        assert!(find_ref(root, "heads/main").is_err());
+    }
 
     #[test]
     fn test_encrypted_ref_write_read() {
