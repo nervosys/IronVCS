@@ -1010,11 +1010,15 @@ pub fn verify_authorization(
 
 /// Resource identifier for the currently checked-out branch (`branch:<name>`)
 /// or `"repo:HEAD"` when detached.
-pub fn current_branch_resource(repo_root: &Path) -> String {
-    match crate::core::refs::get_current_branch(repo_root) {
-        Ok(b) if !b.is_empty() => format!("branch:{}", b),
+///
+/// An `Err` when HEAD cannot be read. Any failure used to mean "detached", so
+/// an authorization decision about a branch was made against `repo:HEAD`
+/// for a HEAD nobody had managed to read.
+pub fn current_branch_resource(repo_root: &Path) -> Result<String, LitError> {
+    Ok(match crate::core::refs::find_current_branch(repo_root)? {
+        Some(b) if !b.is_empty() => format!("branch:{}", b),
         _ => "repo:HEAD".to_string(),
-    }
+    })
 }
 
 /// Enforce UCAN authorization for `(resource, action)` in `repo_root`.

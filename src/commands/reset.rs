@@ -1,4 +1,4 @@
-use crate::core::{find_repo_root, read_head, Object, ObjectHash};
+use crate::core::{find_repo_root, Object, ObjectHash};
 use crate::response::ResetResponse;
 use crate::storage::{Index, ObjectStore};
 use std::fs;
@@ -9,7 +9,7 @@ pub fn execute(
     hard: bool,
 ) -> Result<ResetResponse, crate::errors::LitError> {
     let repo_root = find_repo_root()?;
-    let branch_res = crate::identity::ucan::current_branch_resource(&repo_root);
+    let branch_res = crate::identity::ucan::current_branch_resource(&repo_root)?;
     crate::identity::ucan::authorize_action(&repo_root, &branch_res, "reset")?;
     let store = ObjectStore::new(&repo_root);
 
@@ -31,8 +31,10 @@ pub fn execute(
         "mixed"
     };
 
-    // Where the branch was, read before anything moves it.
-    let head_before = read_head(&repo_root).unwrap_or_default();
+    // Where the branch was, read before anything moves it. Empty only for an
+    // unborn branch; `unwrap_or_default` also emptied a HEAD that failed to
+    // read, and the reset went on to act on it.
+    let head_before = crate::core::find_head(&repo_root)?.unwrap_or_default();
 
     // Soft: move HEAD only
     move_head(&repo_root, &commit_hash)?;

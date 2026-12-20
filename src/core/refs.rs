@@ -484,16 +484,25 @@ pub fn find_head(repo_path: &Path) -> Result<Option<String>, String> {
 
 /// Get current branch name
 pub fn get_current_branch(repo_path: &Path) -> Result<String, String> {
+    find_current_branch(repo_path)?.ok_or_else(|| "HEAD is detached".to_string())
+}
+
+/// The branch HEAD names, `Ok(None)` for a detached HEAD and only for that.
+///
+/// `get_current_branch` answers a detached HEAD and an unreadable one with the
+/// same `Err`, and its callers wrote `.ok()` or `Err(_) =>` to mean
+/// "detached". `advance_current_ref` was one: on an unreadable HEAD it
+/// detached HEAD onto the new commit, so `reset <hash>` reported success,
+/// left the branch where it was, and overwrote the only record of which
+/// branch had been checked out. UCAN authorization was another, and checked
+/// such a HEAD against `repo:HEAD` rather than the branch.
+pub fn find_current_branch(repo_path: &Path) -> Result<Option<String>, String> {
     let head_path = get_lit_dir(repo_path).join("HEAD");
-
     let content = read_ref_file(&head_path, repo_path)?;
-    let content = content.trim();
-
-    if let Some(branch) = content.strip_prefix("ref: refs/heads/") {
-        Ok(branch.to_string())
-    } else {
-        Err("HEAD is detached".to_string())
-    }
+    Ok(content
+        .trim()
+        .strip_prefix("ref: refs/heads/")
+        .map(str::to_string))
 }
 
 /// Update HEAD to point to a branch
@@ -561,9 +570,9 @@ pub fn set_head_detached(repo_path: &Path, hash: &str) -> Result<(), String> {
 /// `docs/HANDOFF.md`: having the right thing available does not make anyone
 /// call it, and the copies are found by grepping for the shape.
 pub fn advance_current_ref(repo_path: &Path, commit_hash: &str) -> Result<(), String> {
-    match get_current_branch(repo_path) {
-        Ok(branch) => write_ref(repo_path, &format!("heads/{}", branch), commit_hash),
-        Err(_) => set_head_detached(repo_path, commit_hash),
+    match find_current_branch(repo_path)? {
+        Some(branch) => write_ref(repo_path, &format!("heads/{}", branch), commit_hash),
+        None => set_head_detached(repo_path, commit_hash),
     }
 }
 
@@ -677,6 +686,27 @@ mod tests {
 
         set_head_detached(root, &id).unwrap();
         assert_eq!(find_head(root).unwrap(), Some(id));
+    }
+
+    #[test]
+    fn find_current_branch_reads_only_a_detached_head_as_no_branch() {
+        let temp = TempDir::new().unwrap();
+        let root = temp.path();
+        crate::commands::init::execute(false, Some(root.to_string_lossy().to_string())).unwrap();
+        let branch = get_current_branch(root).unwrap();
+        assert_eq!(find_current_branch(root).unwrap(), Some(branch));
+
+        let id = "a".repeat(128);
+        set_head_detached(root, &id).unwrap();
+        assert_eq!(find_current_branch(root).unwrap(), None);
+
+        let head = get_lit_dir(root).join("HEAD");
+        fs::write(&head, [0xff, 0xfe]).unwrap();
+        assert!(find_current_branch(root).is_err());
+
+        // An unreadable HEAD is not detached: nothing is written over it.
+        assert!(advance_current_ref(root, &id).is_err());
+        assert_eq!(fs::read(&head).unwrap(), [0xff, 0xfe]);
     }
 
     #[test]

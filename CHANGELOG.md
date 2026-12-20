@@ -74,6 +74,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   behaved as if the type had never been registered. Inside a repository,
   `detect` also reports a failure to load its types instead of falling back to
   the builtins.
+- `reset <hash>` with an unreadable HEAD now fails. It used to detach HEAD at
+  the target and report success, leaving the branch where it was and losing
+  the record of which branch was checked out. Every command that moves HEAD
+  (commit, merge, cherry-pick, revert, amend, reword, squash, absorb, resolve,
+  snapshot, uncommit, reset) now separates a detached HEAD from one that
+  cannot be read.
+- UCAN authorization for `commit`, `merge`, `reset` and `snapshot` fails when
+  HEAD cannot be read, instead of checking the action against `repo:HEAD`.
 
 ## [4.3.0] - 2026-12-18
 

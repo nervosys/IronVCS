@@ -1,6 +1,7 @@
 use crate::core::merge::{find_merge_base, is_ancestor};
 use crate::core::{
-    find_repo_root, get_current_branch, list_refs, read_head, read_ref, write_ref, ObjectHash,
+    find_current_branch, find_repo_root, get_current_branch, list_refs, read_head, read_ref,
+    write_ref, ObjectHash,
 };
 use crate::errors::{ErrorDetails, LitError};
 use crate::response::{CommandResponse, FileMergeInfo};
@@ -404,9 +405,10 @@ pub fn execute_restack() -> Result<StackResponse, LitError> {
     // branch and the detached commit, so a HEAD that could not be read reached
     // the dirty check below first -- `status` reads such a HEAD as an empty
     // tree, every tracked file came back changed, and the refusal told the
-    // caller to commit or stash work they did not have. Once HEAD has read,
-    // `get_current_branch` fails only for a detached HEAD, which is what its
-    // `None` means where the caller's position is recorded.
+    // caller to commit or stash work they did not have. The branch checks
+    // below use `find_current_branch`, whose `None` is a detached HEAD and
+    // nothing else; they were `get_current_branch(..).ok()`, which also read
+    // a HEAD that failed as "not on this branch".
     let head_now = crate::core::find_head(&repo_root)?;
 
     // Refuse before switching branches or moving refs if the working tree or
@@ -463,7 +465,7 @@ pub fn execute_restack() -> Result<StackResponse, LitError> {
         });
     }
 
-    let original_branch = get_current_branch(&repo_root).ok();
+    let original_branch = find_current_branch(&repo_root)?;
     let original_detached = if original_branch.is_none() {
         head_now
     } else {
@@ -521,7 +523,7 @@ pub fn execute_restack() -> Result<StackResponse, LitError> {
         // its base tip (syncing the working tree if this branch is checked out).
         if branch_tip == stop_hash {
             let on_this_branch =
-                get_current_branch(&repo_root).ok().as_deref() == Some(branch.as_str());
+                find_current_branch(&repo_root)?.as_deref() == Some(branch.as_str());
             if on_this_branch {
                 let prev_tracked = crate::core::worktree::tracked_paths(
                     &repo_root,
@@ -546,7 +548,7 @@ pub fn execute_restack() -> Result<StackResponse, LitError> {
 
         // Switch to the stacked branch and replay only `stop_hash..branch_tip`
         // onto `base_tip`.
-        if get_current_branch(&repo_root).ok().as_deref() != Some(branch.as_str()) {
+        if find_current_branch(&repo_root)?.as_deref() != Some(branch.as_str()) {
             let co = crate::commands::checkout::execute_at(
                 repo_root.clone(),
                 branch.clone(),
@@ -596,12 +598,12 @@ pub fn execute_restack() -> Result<StackResponse, LitError> {
     // Restore the caller's original branch (or detached commit) so the working
     // tree and HEAD reflect the updated tip of where they started.
     if let Some(orig) = original_branch {
-        if get_current_branch(&repo_root).ok().as_deref() != Some(orig.as_str()) {
+        if find_current_branch(&repo_root)?.as_deref() != Some(orig.as_str()) {
             let co = crate::commands::checkout::execute_at(repo_root.clone(), orig, false, false)?;
             warnings.extend(co.warnings);
         }
     } else if let Some(orig_hash) = original_detached {
-        if get_current_branch(&repo_root).is_ok() {
+        if find_current_branch(&repo_root)?.is_some() {
             let co =
                 crate::commands::checkout::execute_at(repo_root.clone(), orig_hash, false, false)?;
             warnings.extend(co.warnings);

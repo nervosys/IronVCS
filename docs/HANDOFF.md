@@ -2137,6 +2137,22 @@ the old code. Not a bug but worth knowing: `add` does not read
 `.ironvcsignore` at all. It skips only hidden entries, and `status` is the
 only reader of the ignore file.
 
+`get_current_branch` returns the same `Err` for a detached HEAD and an
+unreadable one, and its callers used `.ok()` or `Err(_) =>` to mean
+"detached". Two of those mattered. `advance_current_ref`, which every
+HEAD-moving command uses, detached HEAD onto the new commit when HEAD failed
+to read. `reset <hash>` reaches it without reading HEAD first, because a full
+hash resolves without it and `head_before` was `unwrap_or_default`. So the
+reset reported success, left the branch where it was, and overwrote HEAD.
+UCAN's `current_branch_resource` authorized such a HEAD as `repo:HEAD`.
+`refs::find_current_branch` returns `Ok(None)` only for a detached HEAD.
+`advance_current_ref`, `current_branch_resource` (now a `Result`) and
+restack's branch checks use it. Tests:
+`reset::reset_does_not_detach_a_head_it_cannot_read`, which fails on the old
+code, and `find_current_branch_reads_only_a_detached_head_as_no_branch`. The
+display-only `.ok()` sites (status, log, branch list, reflog, ai, stash and
+undo labels) are left: there, "no branch name" is an acceptable thing to show.
+
 The restack test turned up something left open on purpose. `status`'s
 `head_tree_files` reads an unreadable HEAD, or a HEAD whose commit or tree
 cannot be read, as an empty tree. Its doc comment says this is deliberate, so

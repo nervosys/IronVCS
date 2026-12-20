@@ -196,3 +196,32 @@ fn a_reset_with_nothing_to_report_has_no_warnings_key() {
         json
     );
 }
+
+/// `reset <hash>` with a HEAD it cannot read fails and leaves HEAD alone.
+///
+/// A full hash resolves without HEAD, and the reset read HEAD with
+/// `unwrap_or_default` and moved it through `advance_current_ref`, which took
+/// any failure to name a branch for a detached HEAD. So the reset reported
+/// success, left the branch where it was, and replaced the unreadable HEAD --
+/// the only record of which branch was checked out -- with a detached one.
+#[test]
+fn reset_does_not_detach_a_head_it_cannot_read() {
+    let temp = init_test_repo();
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+
+    let first = add_and_commit(&temp, "a.txt", "one", "one");
+    let second = add_and_commit(&temp, "a.txt", "two", "two");
+
+    let head = ironvcs::core::metadata_dir(temp.path()).join("HEAD");
+    fs::write(&head, [0xff, 0xfe]).unwrap();
+
+    assert!(
+        ironvcs::commands::reset::execute(first.clone(), true, false).is_err(),
+        "reset succeeded with a HEAD it could not read"
+    );
+    assert_eq!(fs::read(&head).unwrap(), [0xff, 0xfe], "HEAD was rewritten");
+    assert_eq!(
+        ironvcs::core::read_ref(temp.path(), "heads/main").unwrap(),
+        second
+    );
+}
