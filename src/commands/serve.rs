@@ -795,8 +795,8 @@ pub(crate) fn route_request(
             // identical hole, so for an unreadable ref neither side checked,
             // on every transport.
             if !force {
-                match crate::core::refs::read_ref(repo_root, &format!("heads/{}", branch)) {
-                    Ok(current) => {
+                match crate::core::refs::find_ref(repo_root, &format!("heads/{}", branch)) {
+                    Ok(Some(current)) => {
                         let store = ObjectStore::new(repo_root);
                         let old_hash = ObjectHash::from_hex(current);
                         let new_hash = ObjectHash::from_hex(hash.to_string());
@@ -821,8 +821,11 @@ pub(crate) fn route_request(
                         }
                     }
                     // The branch genuinely is new: there is no tip to
-                    // fast-forward from, so the update is allowed.
-                    Err(e) if crate::network::transport::ref_error_means_absent(&e) => {}
+                    // fast-forward from, so the update is allowed. (Decided
+                    // by matching "not found" in the error text until
+                    // `find_ref`, which a read failure with those words in it
+                    // would have passed as "new".)
+                    Ok(None) => {}
                     // Present but unreadable. Whether this update would lose
                     // history is unknown, and an unknown must not be read as
                     // "new branch".

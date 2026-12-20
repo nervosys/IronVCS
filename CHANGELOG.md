@@ -52,6 +52,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   instead. Each now reports the read error. `diff` and `cad` now use the shared
   revision resolver, so they accept `HEAD~N`, and a name that is not a branch,
   tag or full hash is refused as such instead of reported as a missing object.
+- `commit` and `snapshot` on a branch whose ref exists but cannot be read now
+  fail. They used to treat it as the first commit, writing a commit with no
+  parent and moving the branch onto it, which cut off its history. `log`,
+  `search` and the server's fast-forward check no longer decide "no commits
+  yet" by matching "not found" in an error message. `show` now uses the shared
+  revision resolver, so it accepts `HEAD~N`.
 
 ## [4.3.0] - 2026-12-18
 

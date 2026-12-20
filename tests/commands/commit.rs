@@ -191,3 +191,32 @@ fn test_commit_with_subdirectory() {
     let result = ironvcs::commands::commit::execute("Commit with subdirectory".to_string(), None);
     assert!(result.is_ok(), "Commit with subdirectory should succeed");
 }
+
+/// A branch whose ref exists but cannot be read is not an unborn one. The
+/// parent was `match read_head { Err(_) => vec![] }`, so this commit had no
+/// parent and the branch was moved onto it: every earlier commit cut off.
+#[test]
+fn a_commit_on_an_unreadable_branch_does_not_become_a_root() {
+    let temp = init_test_repo();
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+
+    create_file(temp.path(), "a.txt", "one");
+    ironvcs::commands::add::execute(vec!["a.txt".to_string()]).unwrap();
+    ironvcs::commands::commit::execute("one".to_string(), None).unwrap();
+
+    let branch = ironvcs::core::get_current_branch(temp.path()).unwrap();
+    let path = ironvcs::core::metadata_dir(temp.path())
+        .join("refs")
+        .join("heads")
+        .join(&branch);
+    fs::write(&path, [0xff, 0xfe]).unwrap();
+
+    create_file(temp.path(), "a.txt", "two");
+    ironvcs::commands::add::execute(vec!["a.txt".to_string()]).unwrap();
+    assert!(ironvcs::commands::commit::execute("two".to_string(), None).is_err());
+    assert_eq!(
+        fs::read(&path).unwrap(),
+        [0xff, 0xfe],
+        "the branch was moved"
+    );
+}

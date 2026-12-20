@@ -1,5 +1,5 @@
 use crate::core::merge::build_tree_from_file_entries;
-use crate::core::{find_repo_root, read_head, Commit, Object, ObjectHash};
+use crate::core::{find_repo_root, Commit, Object, ObjectHash};
 use crate::response::CommitResponse;
 use crate::storage::{Index, ObjectStore};
 
@@ -64,9 +64,11 @@ pub fn execute_at_with_metadata(
     let tree_hash = build_tree_from_index(&index, &store)?;
 
     // Get parent commit(s)
-    let parents = match read_head(&repo_root) {
-        Ok(parent_hash) => vec![ObjectHash::from_hex(parent_hash)],
-        Err(_) => vec![], // First commit
+    // `find_head`: this was `Err(_) => vec![]`, so a branch that could not be
+    // read got a root commit and lost its history to it.
+    let parents = match crate::core::find_head(&repo_root)? {
+        Some(parent_hash) => vec![ObjectHash::from_hex(parent_hash)],
+        None => vec![], // First commit
     };
 
     let parent_str = parents.first().map(|p| p.to_string());

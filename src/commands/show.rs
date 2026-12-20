@@ -14,22 +14,11 @@ fn resolve_object(
     repo_root: &std::path::Path,
     object: String,
 ) -> Result<ObjectHash, crate::errors::LitError> {
-    use crate::core::{read_head, read_ref};
-
-    if object == "HEAD" {
-        // read_head gives the current branch, or the hash itself when detached.
-        let head = read_head(repo_root)?;
-        return Ok(match read_ref(repo_root, &format!("heads/{}", head)) {
-            Ok(hash) => ObjectHash::from_hex(hash),
-            Err(_) => ObjectHash::from_hex(head),
-        });
-    }
-
-    // A name that matches no ref is taken to be a hash already.
-    let resolved = read_ref(repo_root, &format!("heads/{}", object))
-        .or_else(|_| read_ref(repo_root, &format!("tags/{}", object)))
-        .unwrap_or(object);
-    Ok(ObjectHash::from_hex(resolved))
+    // `revision::resolve` passes a full hash through unchecked, so trees and
+    // blobs still resolve. The copy this replaced read an unreadable branch as
+    // absent (a same-named tag answered for it), took any unknown name for a
+    // hash (a typo came back as a missing object), and knew no `HEAD~N`.
+    crate::core::revision::resolve(repo_root, &object).map(ObjectHash::from_hex)
 }
 
 pub fn execute(object: String) -> Result<ShowResponse, crate::errors::LitError> {

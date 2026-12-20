@@ -1,4 +1,4 @@
-use crate::core::{find_repo_root, get_current_branch, read_head, Object, ObjectHash};
+use crate::core::{find_repo_root, get_current_branch, Object, ObjectHash};
 use crate::response::{CommitEntry, LogResponse};
 use crate::storage::ObjectStore;
 
@@ -26,11 +26,12 @@ pub fn execute_at(
     // repository whose encryption config had become unparseable, which
     // reported `commits: []` and `branch: null` for a repository with a real
     // history.
-    let head_hash = match read_head(&repo_root) {
-        Ok(hash) => hash,
-        // No commits yet: HEAD, or the branch it names, does not exist. An
-        // empty log is the correct answer.
-        Err(e) if crate::network::transport::ref_error_means_absent(&e) => {
+    let head_hash = match crate::core::find_head(&repo_root) {
+        Ok(Some(hash)) => hash,
+        // No commits yet: the branch HEAD names has no ref. An empty log is the
+        // correct answer. (This matched "not found" in the error text, which
+        // also matched failures that were not absence.)
+        Ok(None) => {
             return Ok(LogResponse {
                 branch: get_current_branch(&repo_root).ok(),
                 commits: vec![],

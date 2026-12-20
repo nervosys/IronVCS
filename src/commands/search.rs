@@ -1,4 +1,4 @@
-use crate::core::{find_repo_root, read_head, Object, ObjectHash};
+use crate::core::{find_repo_root, Object, ObjectHash};
 use crate::response::{SearchMatch, SearchResponse};
 use crate::storage::ObjectStore;
 use std::fs;
@@ -116,17 +116,15 @@ fn search_file_contents(
 }
 
 fn read_head_for_search(repo_root: &Path) -> Result<Option<String>, crate::errors::LitError> {
-    match read_head(repo_root) {
-        Ok(h) => Ok(Some(h)),
-        Err(e) if crate::network::transport::ref_error_means_absent(&e) => Ok(None),
-        Err(e) => Err(format!(
+    crate::core::find_head(repo_root).map_err(|e| {
+        format!(
             "HEAD could not be read ({}), so the commit history could not be searched. \
              Refusing rather than reporting 0 matches: no commits and an unreadable HEAD \
              are different answers.",
             e
         )
-        .into()),
-    }
+        .into()
+    })
 }
 
 fn search_commit_messages(

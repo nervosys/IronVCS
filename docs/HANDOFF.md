@@ -2101,6 +2101,17 @@ All seven call sites use it now. `diff` and `cad` also had private copies of
 the resolver, which are gone. The checkout test
 (`checkout::an_unreadable_local_branch_is_not_replaced_by_the_remote_one`)
 was run against the old code and failed there.
+
+Same shape through `read_head`, and the worst instance. `commit` and `snapshot`
+built parents with `match read_head { Err(_) => vec![] }`, so on a branch that
+failed to read the next commit was a root, and the branch moved onto it.
+`refs::find_head` returns `Ok(None)` only when HEAD names a branch with no ref.
+`log`, `search` and the server's fast-forward check had already separated the
+cases, but by matching "not found" in the error text
+(`ref_error_means_absent`). They use the structural answer now, and that
+helper is left for the transports, whose errors really are only text. Test:
+`commit::a_commit_on_an_unreadable_branch_does_not_become_a_root`, which also
+failed against the old code.
 `clone --rev` had the same `if let Ok` around the tag listing on the client
 side, which turned a connection failure into "Remote revision not found".
 

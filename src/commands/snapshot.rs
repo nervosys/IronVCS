@@ -1,5 +1,5 @@
 use crate::core::merge::build_tree_from_file_entries;
-use crate::core::{find_repo_root, read_head, Commit, Object, ObjectHash};
+use crate::core::{find_repo_root, Commit, Object, ObjectHash};
 use crate::response::SnapshotResponse;
 use crate::storage::{Index, ObjectStore};
 use std::path::Path;
@@ -51,9 +51,10 @@ pub fn execute_at(
     let tree_hash = build_tree_from_index(&index, &store)?;
 
     // Get parent commit(s)
-    let parents = match read_head(&repo_root) {
-        Ok(parent_hash) => vec![ObjectHash::from_hex(parent_hash)],
-        Err(_) => vec![],
+    // `find_head`; see the same line in `commit`.
+    let parents = match crate::core::find_head(&repo_root)? {
+        Some(parent_hash) => vec![ObjectHash::from_hex(parent_hash)],
+        None => vec![],
     };
     let parent_str = parents.first().map(|p| p.to_string());
 

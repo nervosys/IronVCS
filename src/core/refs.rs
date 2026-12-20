@@ -461,6 +461,27 @@ pub fn read_head(repo_path: &Path) -> Result<String, String> {
     }
 }
 
+/// `read_head`, with an unborn branch as `Ok(None)` and only that.
+///
+/// `commit` and `snapshot` matched `Err(_) => vec![]` on `read_head`, so a
+/// branch whose ref existed but could not be read got a commit with no
+/// parent, and the branch was moved onto it: its whole history cut off by a
+/// read error. `log` and `search` told the cases apart by matching "not found"
+/// in the error text, which any unrelated failure with those words defeats.
+/// Absence here is structural -- HEAD names a branch that has no ref yet --
+/// and everything else is an error. A missing HEAD is not a repository.
+pub fn find_head(repo_path: &Path) -> Result<Option<String>, String> {
+    let head_path = get_lit_dir(repo_path).join("HEAD");
+    if !head_path.exists() {
+        return Err("HEAD not found".to_string());
+    }
+    let content = read_ref_file(&head_path, repo_path)?;
+    match content.trim().strip_prefix("ref: ") {
+        Some(name) => find_ref(repo_path, name.strip_prefix("refs/").unwrap_or(name)),
+        None => Ok(Some(content.trim().to_string())),
+    }
+}
+
 /// Get current branch name
 pub fn get_current_branch(repo_path: &Path) -> Result<String, String> {
     let head_path = get_lit_dir(repo_path).join("HEAD");
@@ -637,6 +658,26 @@ mod tests {
     use super::*;
     use crate::crypto::encryption::EncryptionConfig;
     use tempfile::TempDir;
+
+    #[test]
+    fn find_head_reads_only_an_unborn_branch_as_absent() {
+        let temp = TempDir::new().unwrap();
+        let root = temp.path();
+        crate::commands::init::execute(false, Some(root.to_string_lossy().to_string())).unwrap();
+        assert_eq!(find_head(root).unwrap(), None);
+
+        let id = "a".repeat(128);
+        let branch = get_current_branch(root).unwrap();
+        write_ref(root, &format!("heads/{}", branch), &id).unwrap();
+        assert_eq!(find_head(root).unwrap(), Some(id.clone()));
+
+        let path = get_lit_dir(root).join("refs").join("heads").join(&branch);
+        fs::write(&path, [0xff, 0xfe]).unwrap();
+        assert!(find_head(root).is_err());
+
+        set_head_detached(root, &id).unwrap();
+        assert_eq!(find_head(root).unwrap(), Some(id));
+    }
 
     #[test]
     fn find_ref_reads_only_absence_as_absent() {
