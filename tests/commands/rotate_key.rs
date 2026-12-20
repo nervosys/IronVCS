@@ -298,3 +298,49 @@ fn test_rotate_key_non_interactive_via_file_and_refuses_old_env_reuse() {
         std::panic::resume_unwind(e);
     }
 }
+
+/// Rotation does not delete a pack whose index it cannot read.
+///
+/// Rotation read packs through `pack::load_all`, which skips an index that
+/// does not parse, and once committed deletes every file in the pack
+/// directory. A pack with a damaged index was deleted with its objects unread.
+#[test]
+fn test_rotate_key_does_not_delete_a_pack_it_could_not_read() {
+    let (temp, key) = packed_encrypted_repo();
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+    std::env::set_var("IRONVCS_PASSPHRASE", OLD_PASSPHRASE);
+
+    for name in ["one.txt", "two.txt"] {
+        fs::write(temp.path().join(name), name).unwrap();
+        ironvcs::commands::add::execute(vec![name.to_string()]).unwrap();
+        ironvcs::commands::commit::execute(name.to_string(), None).unwrap();
+        ironvcs::commands::gc::execute().unwrap();
+    }
+    let mut packs: Vec<_> = fs::read_dir(temp.path().join(".ironvcs").join("packs"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("pack"))
+        .collect();
+    packs.sort();
+    assert!(packs.len() >= 2, "expected two packs, found {:?}", packs);
+    let damaged = packs[0].clone();
+    fs::write(damaged.with_extension("idx"), b"not an index").unwrap();
+
+    let result =
+        ironvcs::commands::rotate_key::rotate_with_passphrases(OLD_PASSPHRASE, NEW_PASSPHRASE);
+
+    std::env::remove_var("IRONVCS_PASSPHRASE");
+    ironvcs::crypto::encryption::clear_derived_key_cache();
+    let _ = fs::remove_file(&key);
+    let _ = fs::remove_file(key.with_extension("key.throttle"));
+    let _ = fs::remove_file(key.with_extension("bak"));
+
+    assert!(
+        result.is_err(),
+        "rotation succeeded with a pack it could not read"
+    );
+    assert!(
+        damaged.exists(),
+        "the pack with the damaged index was deleted with its objects in it"
+    );
+}

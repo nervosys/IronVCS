@@ -800,3 +800,94 @@ fn test_encrypted_refs_concurrent_writes_never_lose_branches() {
     std::env::remove_var("IRONVCS_PASSPHRASE");
     let _ = fs::remove_file(&key);
 }
+
+/// Commit `name` and pack it: one more pack in `.ironvcs/packs`.
+fn commit_and_pack(repo: &std::path::Path, name: &str) {
+    fs::write(repo.join(name), name.as_bytes()).unwrap();
+    ironvcs::commands::add::execute(vec![name.to_string()]).unwrap();
+    ironvcs::commands::commit::execute(name.to_string(), None).unwrap();
+    ironvcs::commands::gc::execute().unwrap();
+}
+
+fn pack_files(repo: &std::path::Path, ext: &str) -> Vec<std::path::PathBuf> {
+    let mut out: Vec<_> = fs::read_dir(repo.join(".ironvcs").join("packs"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().and_then(|e| e.to_str()) == Some(ext))
+        .collect();
+    out.sort();
+    out
+}
+
+/// Migration does not delete a pack whose index it cannot read.
+///
+/// Expanding packs reads them through `pack::load_all`, which skips an index
+/// that does not parse, and then deletes every file in the pack directory. So
+/// with one good pack beside it, a pack with a damaged index was deleted
+/// without one of its objects written out, and the migration succeeded.
+#[test]
+fn migrate_encryption_does_not_delete_a_pack_it_could_not_read() {
+    let temp = TempDir::new().unwrap();
+    ironvcs::commands::init::execute(false, Some(temp.path().to_str().unwrap().to_string()))
+        .unwrap();
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+
+    commit_and_pack(temp.path(), "one.txt");
+    commit_and_pack(temp.path(), "two.txt");
+    let packs = pack_files(temp.path(), "pack");
+    assert!(packs.len() >= 2, "expected two packs, found {:?}", packs);
+    let damaged = packs[0].clone();
+    fs::write(damaged.with_extension("idx"), b"not an index").unwrap();
+
+    let key = enable_encryption_late(temp.path());
+    std::env::set_var("IRONVCS_PASSPHRASE", PASSPHRASE);
+
+    let result = ironvcs::commands::migrate_encryption::execute();
+
+    std::env::remove_var("IRONVCS_PASSPHRASE");
+    let _ = fs::remove_file(&key);
+
+    assert!(
+        result.is_err(),
+        "migration succeeded with a pack it could not read"
+    );
+    assert!(
+        damaged.exists(),
+        "the pack with the damaged index was deleted with its objects in it"
+    );
+}
+
+/// A loose object that carries the encryption header and does not decrypt is
+/// refused rather than encrypted a second time.
+#[test]
+fn migrate_encryption_does_not_wrap_ciphertext_it_cannot_decrypt() {
+    let temp = TempDir::new().unwrap();
+    ironvcs::commands::init::execute(false, Some(temp.path().to_str().unwrap().to_string()))
+        .unwrap();
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+
+    fs::write(temp.path().join("a.txt"), b"a").unwrap();
+    ironvcs::commands::add::execute(vec!["a.txt".to_string()]).unwrap();
+    ironvcs::commands::commit::execute("a".to_string(), None).unwrap();
+
+    // The version byte, then bytes no key decrypts.
+    let shard = temp.path().join(".ironvcs").join("objects").join("ffff");
+    fs::create_dir_all(&shard).unwrap();
+    let foreign = shard.join("f".repeat(124));
+    let bytes: Vec<u8> = std::iter::once(1u8).chain([0x5a; 80]).collect();
+    fs::write(&foreign, &bytes).unwrap();
+
+    let key = enable_encryption_late(temp.path());
+    std::env::set_var("IRONVCS_PASSPHRASE", PASSPHRASE);
+
+    let result = ironvcs::commands::migrate_encryption::execute();
+
+    std::env::remove_var("IRONVCS_PASSPHRASE");
+    let _ = fs::remove_file(&key);
+
+    assert!(
+        result.is_err(),
+        "migration encrypted a file that was already ciphertext"
+    );
+    assert_eq!(fs::read(&foreign).unwrap(), bytes, "the file was rewritten");
+}

@@ -21,10 +21,29 @@ const ENCRYPTION_VERSION: u8 = 1;
 
 /// Whether `data` has already been through the cipher.
 ///
-/// The version byte alone would be a guess — a zlib stream could in principle
-/// begin with it — so the header is confirmed by actually decrypting.
-fn already_encrypted(data: &[u8], encryption: &EncryptionManager) -> bool {
-    data.first() == Some(&ENCRYPTION_VERSION) && encryption.decrypt(data).is_ok()
+/// The header is confirmed by actually decrypting. A file that carries the
+/// header and does not decrypt is an error, not plaintext: nothing this walk
+/// visits begins with that byte in the clear (objects are zlib, whose first
+/// byte names deflate, the index is JSON, HEAD is text). It is ciphertext
+/// under another key, or damaged, and this used to encrypt it a second time
+/// and count it as migrated.
+fn already_encrypted(
+    path: &Path,
+    data: &[u8],
+    encryption: &EncryptionManager,
+) -> Result<bool, String> {
+    if data.first() != Some(&ENCRYPTION_VERSION) {
+        return Ok(false);
+    }
+    encryption.decrypt(data).map(|_| true).map_err(|e| {
+        format!(
+            "{} carries the encryption header but does not decrypt with this repository's \
+             key ({}). It is encrypted under another key or damaged, and encrypting it again \
+             would wrap it a second time, so it has been left as it is.",
+            path.display(),
+            e
+        )
+    })
 }
 
 /// Encrypt one file in place unless it already is.
@@ -38,7 +57,7 @@ fn encrypt_file(
 ) -> Result<bool, crate::errors::LitError> {
     let data = fs::read(path).map_err(|e| format!("Failed to read {}: {}", path.display(), e))?;
 
-    if already_encrypted(&data, encryption) {
+    if already_encrypted(path, &data, encryption)? {
         return Ok(false);
     }
 
@@ -219,8 +238,19 @@ pub fn execute() -> Result<MigrateEncryptionResponse, crate::errors::LitError> {
     // one in place would mean recomputing every entry offset and its index.
     // Exploding it back to loose objects is simpler and self-correcting: they
     // go through the encrypted store, and `gc` can pack them again afterwards.
+    //
+    // `load_all_strict`, because every file in the directory is deleted below:
+    // a pack this cannot read the index of has to stop the migration, not be
+    // deleted with its objects still inside it.
     let packs_dir = pack::packs_dir(&repo);
-    let packed = pack::load_all(&packs_dir);
+    let packed = pack::load_all_strict(&packs_dir).map_err(|e| {
+        format!(
+            "{}. Its objects cannot be written out, and expanding the packs deletes them, so \
+             the packs have been left alone. Objects, refs, HEAD and the index are encrypted; \
+             re-running is safe once the pack is repaired or removed.",
+            e
+        )
+    })?;
     let mut objects_unpacked = 0usize;
     let mut packs_expanded = 0usize;
 

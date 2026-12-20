@@ -380,6 +380,45 @@ pub fn load_pack_index(index_path: &Path) -> Result<HashMap<String, (PathBuf, u6
         .collect())
 }
 
+/// Every pack index in `packs_dir`, merged, for a caller about to delete the
+/// packs: any pack it cannot account for is an error.
+///
+/// `load_all` skips a pack whose index will not parse, which is right for a
+/// read. `migrate-encryption` and `rotate-key` used it and then deleted every
+/// file in the directory, so a pack with a damaged index -- or a `.pack` with
+/// no index beside it -- was deleted without one of its objects having been
+/// written out, and the command reported success. Missing directory means no
+/// packs, as there.
+pub fn load_all_strict(packs_dir: &Path) -> Result<HashMap<String, (PathBuf, u64)>, String> {
+    let mut map = HashMap::new();
+    if !packs_dir.exists() {
+        return Ok(map);
+    }
+    let entries = fs::read_dir(packs_dir)
+        .map_err(|e| format!("{} could not be listed: {}", packs_dir.display(), e))?;
+    for entry in entries {
+        let path = entry
+            .map_err(|e| format!("{} could not be listed: {}", packs_dir.display(), e))?
+            .path();
+        match path.extension().and_then(|e| e.to_str()) {
+            Some("idx") => {
+                let entries = load_pack_index(&path).map_err(|e| {
+                    format!("pack index {} could not be read: {}", path.display(), e)
+                })?;
+                map.extend(entries);
+            }
+            Some("pack") if !path.with_extension("idx").is_file() => {
+                return Err(format!(
+                    "pack {} has no index, so the objects in it cannot be listed",
+                    path.display()
+                ));
+            }
+            _ => {}
+        }
+    }
+    Ok(map)
+}
+
 /// Merge every pack index in `packs_dir` into one hash→(pack, offset) map.
 ///
 /// A pack whose index will not parse is skipped rather than failing the whole
@@ -405,4 +444,28 @@ pub fn load_all(packs_dir: &Path) -> HashMap<String, (PathBuf, u64)> {
     }
 
     map
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_strict_loader_refuses_any_pack_it_cannot_account_for() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let dir = temp.path().join("packs");
+        assert!(load_all_strict(&dir).unwrap().is_empty(), "no directory");
+
+        fs::create_dir_all(&dir).unwrap();
+        assert!(load_all_strict(&dir).unwrap().is_empty(), "empty directory");
+
+        // A pack with no index beside it.
+        fs::write(dir.join("pack-a.pack"), b"LITP").unwrap();
+        assert!(load_all_strict(&dir).is_err());
+
+        // An index that does not parse. The lenient loader skips it.
+        fs::write(dir.join("pack-a.idx"), b"not an index").unwrap();
+        assert!(load_all_strict(&dir).is_err());
+        assert!(load_all(&dir).is_empty());
+    }
 }

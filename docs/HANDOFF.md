@@ -2153,6 +2153,24 @@ code, and `find_current_branch_reads_only_a_detached_head_as_no_branch`. The
 display-only `.ok()` sites (status, log, branch list, reflog, ai, stash and
 undo labels) are left: there, "no branch name" is an acceptable thing to show.
 
+The worst of this sweep was data loss. `pack::load_all` skips a pack whose
+index will not parse, which is the right behavior for a read: one damaged
+pack should not hide the others. `migrate-encryption` and `rotate-key` used
+it to decide what to expand, then deleted every file in `packs/`. With a
+damaged index beside a good pack, the damaged pack was deleted with none of
+its objects written out, and the command succeeded. `pack::load_all_strict`
+fails on an unlistable directory, an index that will not parse, or a `.pack`
+with no index, and both commands use it before deleting anything. `gc` and
+`ObjectStore` still use `load_all`; they only read, so skipping is safe there.
+Tests: `encryption::migrate_encryption_does_not_delete_a_pack_it_could_not_read`,
+`rotate_key::test_rotate_key_does_not_delete_a_pack_it_could_not_read`, and
+the unit test `the_strict_loader_refuses_any_pack_it_cannot_account_for`.
+
+`migrate_encryption::already_encrypted` read "has the header, does not
+decrypt" as plaintext and encrypted the file again. Nothing it visits begins
+with that byte in the clear, so it is now an error. Test:
+`encryption::migrate_encryption_does_not_wrap_ciphertext_it_cannot_decrypt`.
+
 The restack test turned up something left open on purpose. `status`'s
 `head_tree_files` reads an unreadable HEAD, or a HEAD whose commit or tree
 cannot be read, as an empty tree. Its doc comment says this is deliberate, so

@@ -214,8 +214,18 @@ pub fn rotate_with_passphrases(
     // new key, exactly as `migrate-encryption` does; `lit gc` packs them again.
     // Leaving them alone — which is what happened before — left every packed
     // object readable only by a key that no longer existed anywhere.
+    //
+    // `load_all_strict`: every pack file is deleted once the rotation commits,
+    // so a pack whose index cannot be read has to stop it here, before
+    // anything is written, rather than be deleted with its objects unread.
     let packs_dir = pack::packs_dir(&repo_path);
-    let packed = pack::load_all(&packs_dir);
+    let packed = pack::load_all_strict(&packs_dir).map_err(|e| {
+        format!(
+            "{}. Rotation deletes the old packs once their objects are rewritten, so it \
+             would lose these; nothing has been changed.",
+            e
+        )
+    })?;
     let mut unpacked = Vec::new();
     for (hash, (pack_path, offset)) in &packed {
         let object: crate::core::Object = pack::read_pack_object(pack_path, *offset, &old_manager)

@@ -82,6 +82,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   cannot be read.
 - UCAN authorization for `commit`, `merge`, `reset` and `snapshot` fails when
   HEAD cannot be read, instead of checking the action against `repo:HEAD`.
+- `migrate-encryption` and `rotate-key` no longer delete a pack whose index
+  cannot be read. Both expand packs to loose objects and then delete every
+  pack file, but the pack loader skipped a damaged index, so that pack's
+  objects were deleted without being written out, and the command reported
+  success. A damaged index, or a `.pack` with no index, now stops both
+  commands before any pack is deleted.
+- `migrate-encryption` refuses a file that carries the encryption header but
+  does not decrypt with the repository's key. It used to encrypt such a file a
+  second time and count it as migrated.
 
 ## [4.3.0] - 2026-12-18
 
