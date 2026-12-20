@@ -530,8 +530,14 @@ fn verify_dag(
     }
 
     // Detached HEAD repositories (e.g. `clone --rev <commit>`) may have no local branch refs.
+    //
+    // `find_head`, not `if let Ok(read_head(..))`: with no `else`, a HEAD
+    // that could not be read walked nothing, and this check reported a
+    // connected DAG of zero commits for a repository whose only entry point
+    // it had failed to open. An unborn branch is the one HEAD with nothing to
+    // walk; any other failure is reported, as an unreadable ref store is.
     if heads.is_empty() {
-        if let Ok(head_hash) = crate::core::refs::read_head(repo_root) {
+        if let Some(head_hash) = crate::core::find_head(repo_root)? {
             walk_commit_dag(
                 store,
                 &head_hash,

@@ -107,11 +107,14 @@ pub fn execute(
 
 /// Whether `repo_root` currently has a rebase paused on unresolved (or freshly
 /// resolved, awaiting `--continue`) conflicts.
-pub fn has_paused_conflict(repo_root: &Path) -> bool {
-    load_progress(repo_root)
-        .ok()
-        .flatten()
-        .is_some_and(|p| p.paused_conflict.is_some())
+///
+/// An `Err` when the rebase state is there and cannot be read. This used to be
+/// `.ok().flatten()`, which answered "no paused rebase" for a rebase whose
+/// state file was damaged, and `resolve` then told the caller there was
+/// nothing to resolve -- about a rebase stopped halfway through a stack of
+/// commits.
+pub fn has_paused_conflict(repo_root: &Path) -> Result<bool, LitError> {
+    Ok(load_progress(repo_root)?.is_some_and(|p| p.paused_conflict.is_some()))
 }
 
 /// Load `<metadata_dir>/rebase/state.json` if present.

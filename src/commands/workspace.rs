@@ -150,7 +150,9 @@ fn save_workspace(repo_root: &std::path::Path, meta: &WorkspaceMeta) -> Result<(
 pub fn execute_list() -> Result<WorkspaceResponse, LitError> {
     let repo_root = find_repo_root()?;
     let meta = load_workspace(&repo_root)?;
-    let refs = list_refs(&repo_root, "heads").unwrap_or_default();
+    // `?`, not `.unwrap_or_default()`: a ref store that could not be read
+    // listed every branch with the head "unknown", which reads as a listing.
+    let refs = list_refs(&repo_root, "heads")?;
 
     let branches = meta
         .branches

@@ -375,3 +375,39 @@ fn verify_catches_an_object_stored_under_a_name_that_is_not_its_hash() {
         resp.message
     );
 }
+
+/// With no branch refs the DAG walk starts from HEAD, and a HEAD that cannot
+/// be read is a finding, not an empty graph.
+///
+/// The walk read HEAD with `if let Ok(..)` and no `else`, so an unreadable
+/// HEAD walked nothing and the check reported a connected DAG of zero
+/// commits -- the same false "valid" `verify_refs` was fixed for, one
+/// fallback further down.
+#[test]
+fn verify_does_not_walk_an_unreadable_head_as_an_empty_graph() {
+    let temp = init_test_repo();
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+
+    let head = ironvcs::core::layout::metadata_dir(temp.path()).join("HEAD");
+    assert!(head.exists(), "init wrote no HEAD");
+    // Present, and not readable as a ref: not valid UTF-8.
+    fs::write(&head, [0xff, 0xfe]).unwrap();
+
+    let resp = ironvcs::commands::verify::execute().unwrap();
+
+    let dag = resp
+        .checks
+        .iter()
+        .find(|c| c.check == "dag_connectivity")
+        .expect("verify ran no dag_connectivity check");
+    assert_ne!(
+        dag.status, "ok",
+        "an unreadable HEAD was walked as an empty graph: {:?}",
+        dag.details
+    );
+    assert!(
+        !resp.valid,
+        "a repository whose HEAD cannot be read was reported valid: {}",
+        resp.message
+    );
+}

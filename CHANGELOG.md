@@ -58,6 +58,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `search` and the server's fast-forward check no longer decide "no commits
   yet" by matching "not found" in an error message. `show` now uses the shared
   revision resolver, so it accepts `HEAD~N`.
+- `merge <name>` no longer merges `remotes/<name>` when the local branch
+  `<name>` exists but cannot be read. It reports the error instead.
+- `verify` no longer passes a repository that has no branch refs and an
+  unreadable HEAD. The DAG check had read that case as an empty graph.
+- `resolve` reports a rebase state file it cannot read instead of saying no
+  rebase is in progress.
+- `stack restack` with an unreadable HEAD reports that, instead of
+  "uncommitted changes … Commit or stash them first".
+- `stack list`, `stack show` and `workspace list` fail when the branch refs
+  cannot be read, instead of listing every branch with the head "unknown".
 
 ## [4.3.0] - 2026-12-18
 

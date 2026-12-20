@@ -2112,6 +2112,32 @@ cases, but by matching "not found" in the error text
 helper is left for the transports, whose errors really are only text. Test:
 `commit::a_commit_on_an_unreadable_branch_does_not_become_a_root`, which also
 failed against the old code.
+
+The same shape in four more places. `merge` tried `heads/<name>` and fell
+back to `remotes/<name>` on any error, so an unreadable local branch merged
+the remote-tracking ref in its place. `verify`'s DAG walk, with no branch refs,
+read HEAD with `if let Ok` and no `else`, so an unreadable HEAD meant "connected,
+0 commits". `has_paused_conflict` was `.ok().flatten()`, so a damaged
+`rebase/state.json` made `resolve` say there was no rebase to resolve.
+`stack restack` read HEAD late, with `.ok()`. Each has a test that fails on
+the old code: `merge::an_unreadable_local_branch_is_not_merged_as_the_remote_one`,
+`verify::verify_does_not_walk_an_unreadable_head_as_an_empty_graph`,
+`resolve::an_unreadable_rebase_state_is_not_reported_as_no_rebase`, and
+`stack::stack_restack_refuses_a_head_it_cannot_read_before_moving_any_branch`.
+`stack list`, `stack show` and `workspace list` read the branch tips with
+`list_refs(..).unwrap_or_default()` and printed "unknown" for each one. They
+use `?` now; test `stack::stack_listings_report_a_ref_store_they_cannot_read`.
+
+The restack test turned up something left open on purpose. `status`'s
+`head_tree_files` reads an unreadable HEAD, or a HEAD whose commit or tree
+cannot be read, as an empty tree. Its doc comment says this is deliberate, so
+that `status` still describes a damaged working tree. The effect is that every
+tracked file shows as staged, and any command that checks for a dirty tree
+through `status` blames the damage on uncommitted work. Restack did this:
+"Cannot restack with uncommitted changes in: … Commit or stash them first."
+Restack now reads HEAD before that check. `status` itself is unchanged. Making
+it refuse, or report the damage alongside the tree, is a decision about the
+command's contract, not a bug fix, so it is left open.
 `clone --rev` had the same `if let Ok` around the tag listing on the client
 side, which turned a connection failure into "Remote revision not found".
 

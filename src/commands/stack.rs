@@ -262,7 +262,9 @@ pub fn execute_list() -> Result<StackResponse, LitError> {
     let repo_root = find_repo_root()?;
     let meta = load_stack_meta(&repo_root)?;
     let current = get_current_branch(&repo_root).ok();
-    let refs = list_refs(&repo_root, "heads").unwrap_or_default();
+    // `?`, not `.unwrap_or_default()`: a ref store that could not be read
+    // listed every branch with the head "unknown", which reads as a listing.
+    let refs = list_refs(&repo_root, "heads")?;
 
     // Build adjacency: find root branches (no base or base not in stack)
     let mut children: HashMap<String, Vec<String>> = HashMap::new();
@@ -397,6 +399,16 @@ pub fn execute_restack() -> Result<StackResponse, LitError> {
 
     let ordered = topological_stack_order(&meta)?;
 
+    // HEAD is read before anything else, and a failure stops the restack
+    // there. It used to be read only further down, with `.ok()` for both the
+    // branch and the detached commit, so a HEAD that could not be read reached
+    // the dirty check below first -- `status` reads such a HEAD as an empty
+    // tree, every tracked file came back changed, and the refusal told the
+    // caller to commit or stash work they did not have. Once HEAD has read,
+    // `get_current_branch` fails only for a detached HEAD, which is what its
+    // `None` means where the caller's position is recorded.
+    let head_now = crate::core::find_head(&repo_root)?;
+
     // Refuse before switching branches or moving refs if the working tree or
     // index has uncommitted changes.
     let st = crate::commands::status::execute_at(repo_root.clone())?;
@@ -453,7 +465,7 @@ pub fn execute_restack() -> Result<StackResponse, LitError> {
 
     let original_branch = get_current_branch(&repo_root).ok();
     let original_detached = if original_branch.is_none() {
-        read_head(&repo_root).ok()
+        head_now
     } else {
         None
     };
@@ -625,7 +637,9 @@ pub fn execute_show() -> Result<StackResponse, LitError> {
     let repo_root = find_repo_root()?;
     let current = get_current_branch(&repo_root)?;
     let meta = load_stack_meta(&repo_root)?;
-    let refs = list_refs(&repo_root, "heads").unwrap_or_default();
+    // `?`, not `.unwrap_or_default()`: a ref store that could not be read
+    // listed every branch with the head "unknown", which reads as a listing.
+    let refs = list_refs(&repo_root, "heads")?;
 
     // Walk up to find root (with cycle guard)
     let mut root = current.clone();

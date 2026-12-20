@@ -30,7 +30,7 @@ pub fn execute(
         return resolve_merge(&repo_root, &store, &merge_dir, file, strategy, all, finish);
     }
 
-    if crate::commands::rebase::has_paused_conflict(&repo_root) {
+    if crate::commands::rebase::has_paused_conflict(&repo_root)? {
         return resolve_rebase(&repo_root, &store, file, strategy, all, finish);
     }
 

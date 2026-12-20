@@ -223,3 +223,29 @@ fn divergent_models_require_a_complete_version() {
     resolve::execute(Some(name.into()), Some("theirs".into()), false, false).unwrap();
     assert_eq!(fs::read(name).unwrap(), b"theirs");
 }
+
+/// A rebase whose state cannot be read is reported, not taken for no rebase.
+///
+/// `has_paused_conflict` was `load_progress(..).ok().flatten()`, so a damaged
+/// `rebase/state.json` read as "no paused rebase" and `resolve` answered that
+/// there was nothing to resolve, about a rebase stopped part way through.
+#[test]
+fn an_unreadable_rebase_state_is_not_reported_as_no_rebase() {
+    let temp = TempDir::new().unwrap();
+    ironvcs::commands::init::execute(false, Some(temp.path().to_str().unwrap().to_string()))
+        .unwrap();
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+
+    let rebase_dir = ironvcs::core::metadata_dir(temp.path()).join("rebase");
+    fs::create_dir_all(&rebase_dir).unwrap();
+    fs::write(rebase_dir.join("state.json"), b"{ not json").unwrap();
+
+    let err = ironvcs::commands::resolve::execute(None, None, false, true)
+        .expect_err("resolve succeeded against a rebase state it could not read");
+    let message = err.internal_message();
+    assert!(
+        message.contains("rebase state"),
+        "an unreadable rebase state was reported as: {}",
+        message
+    );
+}

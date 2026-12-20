@@ -1,5 +1,5 @@
 use crate::core::merge::{is_ancestor, merge_trees, require_merge_base, MergeStrategy};
-use crate::core::{find_repo_root, read_head, read_ref, Commit, Object, ObjectHash};
+use crate::core::{find_ref, find_repo_root, read_head, read_ref, Commit, Object, ObjectHash};
 use crate::response::MergeResponse;
 use crate::storage::ObjectStore;
 use std::str::FromStr;
@@ -81,9 +81,16 @@ pub fn execute_at(
     let head_hash_str = read_head(&repo_root)?;
     let head_hash = ObjectHash::from_hex(head_hash_str);
 
-    // Resolve target branch (try heads/, then remotes/)
-    let target_hash_str = read_ref(&repo_root, &format!("heads/{}", branch))
-        .or_else(|_| read_ref(&repo_root, &format!("remotes/{}", branch)))?;
+    // Resolve target branch (try heads/, then remotes/).
+    //
+    // `find_ref`, not `read_ref(..).or_else(..)`: any error on the local
+    // branch fell through to `remotes/<name>`, so a branch that existed and
+    // could not be read merged the remote-tracking ref in its place -- a
+    // commit the caller never named. Only a branch that is absent falls back.
+    let target_hash_str = match find_ref(&repo_root, &format!("heads/{}", branch))? {
+        Some(hash) => hash,
+        None => read_ref(&repo_root, &format!("remotes/{}", branch))?,
+    };
     let target_hash = ObjectHash::from_hex(target_hash_str);
 
     // Check if already up to date

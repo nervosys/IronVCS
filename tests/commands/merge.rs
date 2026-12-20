@@ -492,3 +492,44 @@ fn merging_two_unrelated_histories_is_refused_and_says_so() {
         "the merge refused but the branch had already moved"
     );
 }
+
+/// A local branch that exists and cannot be read is an error, not a cue to
+/// merge the remote-tracking ref of the same name in its place.
+///
+/// `merge` tried `heads/<name>` and fell back to `remotes/<name>` on any
+/// error, so an unreadable local branch merged a commit the caller never
+/// named -- the same fall-through `revision::resolve` and `checkout` had.
+#[test]
+fn an_unreadable_local_branch_is_not_merged_as_the_remote_one() {
+    let temp = init_test_repo();
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+
+    create_file(temp.path(), "a.txt", "one");
+    ironvcs::commands::add::execute(vec!["a.txt".to_string()]).unwrap();
+    let base = ironvcs::commands::commit::execute("one".to_string(), None).unwrap();
+
+    ironvcs::commands::branch::execute(Some("other".to_string()), false, false).unwrap();
+    ironvcs::commands::checkout::execute("other".to_string(), false, false).unwrap();
+    create_file(temp.path(), "b.txt", "two");
+    ironvcs::commands::add::execute(vec!["b.txt".to_string()]).unwrap();
+    let ahead = ironvcs::commands::commit::execute("two".to_string(), None).unwrap();
+    ironvcs::commands::checkout::execute("main".to_string(), false, false).unwrap();
+
+    ironvcs::core::write_ref(temp.path(), "remotes/feature", &ahead.hash).unwrap();
+    ironvcs::core::write_ref(temp.path(), "heads/feature", &ahead.hash).unwrap();
+    let local = ironvcs::core::metadata_dir(temp.path())
+        .join("refs")
+        .join("heads")
+        .join("feature");
+    fs::write(&local, [0xff, 0xfe]).unwrap();
+
+    assert!(
+        ironvcs::commands::merge::execute("feature".to_string(), None).is_err(),
+        "an unreadable local branch was merged as the remote ref of the same name"
+    );
+    assert_eq!(
+        ironvcs::core::read_ref(temp.path(), "heads/main").unwrap(),
+        base.hash,
+        "main moved"
+    );
+}

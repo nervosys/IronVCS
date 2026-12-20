@@ -501,3 +501,68 @@ fn stack_restack_refuses_dirty_worktree_missing_base_cycles_and_warns_on_deleted
         .internal_message()
         .contains("Stack metadata contains a cycle"));
 }
+
+/// A restack with a HEAD it cannot read says so, and moves nothing.
+///
+/// HEAD was read late and with `.ok()`, so the first thing to meet an
+/// unreadable one was the dirty-tree check, which goes through `status`;
+/// `status` reads such a HEAD as an empty tree, and the refusal named every
+/// tracked file as uncommitted and told the caller to commit or stash them.
+#[test]
+fn stack_restack_refuses_a_head_it_cannot_read_before_moving_any_branch() {
+    let temp = init_repo();
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+
+    write_and_commit(temp.path(), &[("base.txt", "v0\n")], "M0");
+    stack::execute_push("feat-1".to_string()).unwrap();
+    let f1 = write_and_commit(temp.path(), &[("f1.txt", "feat1\n")], "F1");
+    checkout::execute("main".to_string(), false, false).unwrap();
+    write_and_commit(temp.path(), &[("up.txt", "up\n")], "M1");
+
+    let head = ironvcs::core::metadata_dir(temp.path()).join("HEAD");
+    fs::write(&head, [0xff, 0xfe]).unwrap();
+
+    let err = stack::execute_restack().expect_err("restack ran with a HEAD it could not read");
+    assert!(
+        !err.internal_message().contains("uncommitted changes"),
+        "an unreadable HEAD was reported as uncommitted work: {}",
+        err.internal_message()
+    );
+    assert_eq!(
+        read_ref(temp.path(), "heads/feat-1").unwrap(),
+        f1,
+        "a stacked branch was moved by a restack that could not read HEAD"
+    );
+    assert_eq!(fs::read(&head).unwrap(), [0xff, 0xfe], "HEAD was rewritten");
+}
+
+/// `stack list` and `stack show` report a ref store they cannot read.
+///
+/// Both read the branch tips with `list_refs(..).unwrap_or_default()`, so a
+/// failed read listed every stacked branch with the head "unknown" -- an
+/// answer, in the shape of one, about refs that had not been read.
+#[test]
+fn stack_listings_report_a_ref_store_they_cannot_read() {
+    let temp = init_repo();
+    let _cwd = super::test_helpers::CwdGuard::new(temp.path());
+
+    write_and_commit(temp.path(), &[("base.txt", "v0\n")], "M0");
+    stack::execute_push("feat-1".to_string()).unwrap();
+    write_and_commit(temp.path(), &[("f1.txt", "feat1\n")], "F1");
+
+    // `refs/heads` present and not a directory: `list_refs` fails on it.
+    let heads = ironvcs::core::metadata_dir(temp.path())
+        .join("refs")
+        .join("heads");
+    fs::rename(&heads, heads.with_extension("moved")).unwrap();
+    fs::write(&heads, b"not a directory").unwrap();
+
+    assert!(
+        stack::execute_list().is_err(),
+        "stack list answered without reading the branch tips"
+    );
+    assert!(
+        stack::execute_show().is_err(),
+        "stack show answered without reading the branch tips"
+    );
+}
