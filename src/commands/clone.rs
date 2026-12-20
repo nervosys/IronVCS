@@ -52,8 +52,16 @@ pub fn execute_with_options(
 
     let (target, dir_name) = resolve_target(&url, directory)?;
 
-    match clone_into(&url, &target, &dir_name, &options) {
+    // Cleanup removes `target` only if this call created it. `resolve_target`
+    // checks that it is absent, but `clone_into` talks to the remote before it
+    // creates anything -- seconds, on a slow link -- and created it with
+    // `create_dir_all`, which succeeds on a directory that already exists. A
+    // directory that appeared in that window was cloned into, and a later
+    // failure removed it with everything in it.
+    let mut created = false;
+    match clone_into(&url, &target, &dir_name, &options, &mut created) {
         Ok(response) => Ok(response),
+        Err(e) if !created => Err(e),
         Err(e) => {
             if let Err(cleanup) = fs::remove_dir_all(&target) {
                 // Report the clone's failure, not the cleanup's -- but say the
@@ -119,12 +127,13 @@ fn resolve_target(
 /// Everything that happens after the target directory is decided.
 ///
 /// Every path out of here other than the final `Ok` leaves the caller to
-/// remove `target`.
+/// remove `target` -- if `created` says this call made it.
 fn clone_into(
     url: &str,
     target: &Path,
     dir_name: &str,
     options: &CloneOptions,
+    created: &mut bool,
 ) -> Result<CloneResponse, crate::errors::LitError> {
     let remote_repo = RemoteRepo::open(url)?;
     let remote_branches = remote_repo.list_branches()?;
@@ -193,8 +202,21 @@ fn clone_into(
             )
         };
 
-    // Initialize the new repo
-    fs::create_dir_all(target).map_err(|e| format!("Failed to create directory: {}", e))?;
+    // Initialize the new repo. `create_dir`, not `create_dir_all`, for the
+    // target itself: it fails if the directory exists, so the clone claims a
+    // directory nobody else has and the caller's cleanup can only ever remove
+    // that one.
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("Failed to create directory: {}", e))?;
+    }
+    fs::create_dir(target).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::AlreadyExists {
+            format!("Directory '{}' already exists", dir_name)
+        } else {
+            format!("Failed to create directory: {}", e)
+        }
+    })?;
+    *created = true;
 
     let original_dir =
         std::env::current_dir().map_err(|e| format!("Failed to get current directory: {}", e))?;
@@ -350,4 +372,43 @@ fn clone_into(
             depth_note
         ),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A target that exists by the time the clone creates it is refused, not
+    /// cloned into, and not reported as created -- so the caller's cleanup
+    /// leaves it, and what is in it, alone.
+    #[test]
+    fn a_target_that_appears_before_the_clone_creates_it_is_not_claimed() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let source = temp.path().join("source");
+        crate::commands::init::execute(false, Some(source.to_string_lossy().to_string())).unwrap();
+
+        // Absent when `resolve_target` looked; present when the clone got to it.
+        let target = temp.path().join("target");
+        fs::create_dir(&target).unwrap();
+        fs::write(target.join("keep.txt"), b"keep").unwrap();
+
+        let mut created = false;
+        let result = clone_into(
+            &source.to_string_lossy(),
+            &target,
+            "target",
+            &CloneOptions::default(),
+            &mut created,
+        );
+        assert!(
+            result.is_err(),
+            "the clone went into a directory it did not make"
+        );
+        assert!(
+            !created,
+            "a directory this call did not make was reported as created"
+        );
+        assert!(target.join("keep.txt").exists());
+        assert!(!crate::core::layout::metadata_dir(&target).exists());
+    }
 }

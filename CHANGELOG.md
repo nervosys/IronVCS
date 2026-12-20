@@ -91,6 +91,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `migrate-encryption` refuses a file that carries the encryption header but
   does not decrypt with the repository's key. It used to encrypt such a file a
   second time and count it as migrated.
+- `clone` claims its target directory with a create that fails if the
+  directory exists, and removes it after a failure only if it created it.
+  The target's absence was checked before the remote round trips, and the
+  directory was then created with `create_dir_all`, which accepts an existing
+  one. So a directory that appeared in between was cloned into, and a later
+  failure deleted it along with its contents.
 
 ## [4.3.0] - 2026-12-18
 

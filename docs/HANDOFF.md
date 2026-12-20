@@ -2171,6 +2171,20 @@ decrypt" as plaintext and encrypted the file again. Nothing it visits begins
 with that byte in the clear, so it is now an error. Test:
 `encryption::migrate_encryption_does_not_wrap_ciphertext_it_cannot_decrypt`.
 
+Following "a lenient listing, then a delete" turned up `clone`'s cleanup.
+Its comment said it could only remove a directory the call had made, because
+`resolve_target` refuses an existing one. That check runs before the remote
+round trips, and the directory was then created with `create_dir_all`, which
+succeeds on an existing one. So the guarantee held only if nothing created
+the directory in between. `clone_into` now claims the target with
+`fs::create_dir` and sets a `created` flag, and the cleanup runs only when
+that flag is set. Unit test:
+`clone::tests::a_target_that_appears_before_the_clone_creates_it_is_not_claimed`.
+It cannot run against the old signature, so it was checked by putting
+`create_dir_all` back, which makes it fail. The other `remove_file` and
+`remove_dir_all` sites were read and are driven by explicit lists or guarded
+paths.
+
 The restack test turned up something left open on purpose. `status`'s
 `head_tree_files` reads an unreadable HEAD, or a HEAD whose commit or tree
 cannot be read, as an empty tree. Its doc comment says this is deliberate, so
