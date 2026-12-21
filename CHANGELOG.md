@@ -97,6 +97,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   directory was then created with `create_dir_all`, which accepts an existing
   one. So a directory that appeared in between was cloned into, and a later
   failure deleted it along with its contents.
+- `status` no longer reports a clean tree it did not finish checking. The
+  untracked-file walk skipped any entry it could not read and stopped silently
+  at 50,000 files, and `clean` counted what it had not looked at as empty. A
+  new `unscanned` field lists each gap, and `clean` is false while it is not
+  empty.
 
 ## [4.3.0] - 2026-12-18
 

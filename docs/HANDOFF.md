@@ -2185,6 +2185,24 @@ It cannot run against the old signature, so it was checked by putting
 `remove_dir_all` sites were read and are driven by explicit lists or guarded
 paths.
 
+`status`'s untracked walk had the same shape on the reporting side. An entry
+the walk could not read was `Err(_) => continue`, the 50,000-file limit was a
+bare `break`, and `clean` was computed from what the walk had seen. So a
+directory that could not be listed, or every file past the limit, counted as
+holding no untracked files, and `clean: true` -- the field agents and the
+batch and MCP interfaces read -- was claimed for a tree that was never
+checked. `StatusResponse` gains `unscanned`, one sentence per gap (a relative
+path and the io error kind, not the walkdir error text, which carries the
+absolute path and goes over the wire from `serve`), and `clean` requires it to
+be empty. Tests: `status::tests::a_walk_that_stops_at_its_limit_does_not_claim_a_clean_tree`,
+which fails with the old `clean`, and the Unix-only
+`a_directory_the_walk_cannot_list_is_reported_not_skipped`, which has not run
+on Windows. Left open: the walk starts from the working directory when that is
+inside the repository, so `clean` from a subdirectory says nothing about
+untracked files elsewhere, and `execute_at`, whose comment says a long-lived
+process must not depend on where it was started, still does. Whether `clean`
+should mean the whole tree is a contract question.
+
 The restack test turned up something left open on purpose. `status`'s
 `head_tree_files` reads an unreadable HEAD, or a HEAD whose commit or tree
 cannot be read, as an empty tree. Its doc comment says this is deliberate, so

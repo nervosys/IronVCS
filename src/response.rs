@@ -284,6 +284,19 @@ pub struct StatusResponse {
     pub staged_deletions: Vec<String>,
     pub modified: Vec<String>,
     pub untracked: Vec<String>,
+    /// Parts of the working tree the untracked-file walk did not cover, one
+    /// sentence each: a directory it could not list, or the point where it
+    /// stopped at its file limit.
+    ///
+    /// The walk used to `continue` past an entry it could not read and
+    /// `break` at the limit, and `clean` was computed from what it had seen.
+    /// So a directory that could not be listed, or every file past the
+    /// 50,000th, counted as having no untracked files, and `clean: true` --
+    /// which agents and the batch and MCP interfaces read as "nothing here to
+    /// lose" -- was claimed for a tree that was never checked. `clean` now
+    /// requires this to be empty.
+    #[serde(default)]
+    pub unscanned: Vec<String>,
     pub clean: bool,
 }
 
@@ -333,6 +346,14 @@ impl CommandResponse for StatusResponse {
             out.push_str(&format!("\n{BOLD}Untracked files:{RESET}\n"));
             for f in &self.untracked {
                 out.push_str(&format!("{RED}  {f}{RESET}\n"));
+            }
+        }
+        if !self.unscanned.is_empty() {
+            out.push_str(&format!(
+                "\n{BOLD}Not checked for untracked files:{RESET}\n"
+            ));
+            for f in &self.unscanned {
+                out.push_str(&format!("{ORANGE}  {f}{RESET}\n"));
             }
         }
         out

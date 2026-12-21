@@ -21,6 +21,15 @@ pub fn execute() -> Result<StatusResponse, crate::errors::LitError> {
 pub fn execute_at(
     repo_root: std::path::PathBuf,
 ) -> Result<StatusResponse, crate::errors::LitError> {
+    status_with_walk_limit(repo_root, MAX_WALK_FILES)
+}
+
+/// [`execute_at`] with the untracked walk's file limit as a parameter, so a
+/// test can reach the limit without writing 50,000 files.
+fn status_with_walk_limit(
+    repo_root: std::path::PathBuf,
+    max_walk_files: usize,
+) -> Result<StatusResponse, crate::errors::LitError> {
     let index = Index::load(&repo_root)?;
 
     let branch = get_current_branch(&repo_root).ok();
@@ -98,7 +107,13 @@ pub fn execute_at(
         &repo_root
     };
 
+    // What the walk could not cover goes in `unscanned`, and `clean` requires
+    // it to be empty. These were `Err(_) => continue` and a bare `break`, and
+    // `clean` was computed from what the walk had seen -- so a directory that
+    // could not be listed, or everything past the file limit, counted as
+    // holding no untracked files.
     let mut untracked = Vec::new();
+    let mut unscanned = Vec::new();
     let mut visited: usize = 0;
     for entry in WalkDir::new(walk_root)
         .into_iter()
@@ -106,12 +121,36 @@ pub fn execute_at(
     {
         let entry = match entry {
             Ok(e) => e,
-            Err(_) => continue,
+            Err(e) => {
+                // A relative path and the error kind, not `e`'s own text: that
+                // carries the absolute path, and `serve` sends this response
+                // over the wire.
+                let at = e
+                    .path()
+                    .map(|p| {
+                        p.strip_prefix(&repo_root)
+                            .unwrap_or(p)
+                            .to_string_lossy()
+                            .replace('\\', "/")
+                    })
+                    .filter(|p| !p.is_empty())
+                    .unwrap_or_else(|| ".".to_string());
+                let why = match e.io_error() {
+                    Some(io) => io.kind().to_string(),
+                    None => "a filesystem loop".to_string(),
+                };
+                unscanned.push(format!("{}: could not be read ({})", at, why));
+                continue;
+            }
         };
 
         if entry.file_type().is_file() {
             visited += 1;
-            if visited > MAX_WALK_FILES {
+            if visited > max_walk_files {
+                unscanned.push(format!(
+                    "the walk stopped after {} files; the rest of the tree was not looked at",
+                    max_walk_files
+                ));
                 break;
             }
             if let Ok(rel_path) = entry.path().strip_prefix(&repo_root) {
@@ -131,7 +170,8 @@ pub fn execute_at(
     let clean = staged.is_empty()
         && staged_deletions.is_empty()
         && modified.is_empty()
-        && untracked.is_empty();
+        && untracked.is_empty()
+        && unscanned.is_empty();
 
     let head = crate::core::read_head(&repo_root).ok();
 
@@ -142,6 +182,7 @@ pub fn execute_at(
         staged_deletions,
         modified,
         untracked,
+        unscanned,
         clean,
     })
 }
@@ -302,5 +343,76 @@ fn is_modified(
         )?)
     } else {
         Ok(false)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn repo_with_one_untracked_file() -> tempfile::TempDir {
+        let temp = tempfile::TempDir::new().unwrap();
+        crate::commands::init::execute(false, Some(temp.path().to_string_lossy().to_string()))
+            .unwrap();
+        fs::write(temp.path().join("new.txt"), b"not committed").unwrap();
+        temp
+    }
+
+    /// A walk that stops at its limit has not looked at the rest of the tree,
+    /// so it cannot call the tree clean. With a limit of zero it stops before
+    /// the only file, which is untracked; this used to report `clean: true`.
+    #[test]
+    fn a_walk_that_stops_at_its_limit_does_not_claim_a_clean_tree() {
+        let temp = repo_with_one_untracked_file();
+        let st = status_with_walk_limit(temp.path().to_path_buf(), 0).unwrap();
+        assert!(!st.clean, "clean was claimed for files the walk never saw");
+        assert_eq!(st.unscanned.len(), 1, "{:?}", st.unscanned);
+        assert!(st.unscanned[0].contains("stopped after 0 files"));
+
+        // The same tree, walked in full, is not clean for the ordinary reason.
+        let full = execute_at(temp.path().to_path_buf()).unwrap();
+        assert_eq!(full.untracked, vec!["new.txt".to_string()]);
+        assert!(full.unscanned.is_empty());
+    }
+
+    /// A directory the walk cannot list is reported, by its path relative to
+    /// the repository, and the tree is not called clean.
+    #[cfg(unix)]
+    #[test]
+    fn a_directory_the_walk_cannot_list_is_reported_not_skipped() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = tempfile::TempDir::new().unwrap();
+        crate::commands::init::execute(false, Some(temp.path().to_string_lossy().to_string()))
+            .unwrap();
+        let locked = temp.path().join("locked");
+        fs::create_dir(&locked).unwrap();
+        fs::write(locked.join("inside.txt"), b"untracked").unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+        if fs::read_dir(&locked).is_ok() {
+            // Running as root: permissions do not stop the walk, so there is
+            // no unreadable directory to test with.
+            fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+            return;
+        }
+
+        let st = execute_at(temp.path().to_path_buf());
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+        let st = st.unwrap();
+        assert!(
+            !st.clean,
+            "a directory that could not be listed was read as empty"
+        );
+        assert_eq!(st.unscanned.len(), 1, "{:?}", st.unscanned);
+        assert!(
+            st.unscanned[0].starts_with("locked: could not be read"),
+            "{:?}",
+            st.unscanned
+        );
+        assert!(
+            !st.unscanned[0].contains(&*temp.path().to_string_lossy()),
+            "the absolute path went into the response: {:?}",
+            st.unscanned
+        );
     }
 }
